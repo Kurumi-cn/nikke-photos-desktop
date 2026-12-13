@@ -1,6 +1,6 @@
 // Full, offline v1 release. Every staging directory is newly created; existing data/releases stay untouched.
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
-const root=path.resolve(__dirname,'..'),releaseVersion=JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version,tag='v'+releaseVersion,cacheRoot=process.env.NIKKE_CACHE_DIR||path.resolve(root,'../codex temp/nikke-desktop'),cache=path.resolve(cacheRoot,'release-'+tag);
+const root=path.resolve(__dirname,'..'),releaseVersion=JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version,tag='v'+releaseVersion,cacheRoot=process.env.NIKKE_CACHE_DIR||'E:/博哥/codex temp/nikke-desktop',cache=path.resolve(cacheRoot,'release-'+tag);
 const stage=path.join(cache,'stage-'+Date.now()),appDir=path.join(stage,'app'),resources=path.join(stage,'automation-app'),buildDir=path.join(stage,'build');
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'))),env={...process.env,CSC_IDENTITY_AUTO_DISCOVERY:'false',CSC_LINK:'',WIN_CSC_LINK:'',ELECTRON_BUILDER_CACHE:path.resolve(cache,'../electron-builder'),TEMP:path.join(cache,'temp'),TMP:path.join(cache,'temp')};
 const sourcePython=process.env.NIKKE_RELEASE_PYTHON||path.resolve(cacheRoot,'automation-dev-copy/runtime/Scripts/python.exe');
@@ -21,7 +21,7 @@ async function archiveSource(){
   if(rel.startsWith('tools/damage-simulator/python/') && rel!=='tools/damage-simulator/python/LICENSE.txt')return false;
   return cleanFilter(file)&&!/(^|\/)node_modules(\/|$)/.test(rel)&&!/^public\/(tools|about)(\/|$)/.test(rel)&&!/^tools\/equipment-reroll\/public\/source(\/|$)/.test(rel);
  });
- for(const name of ['package.json','package-lock.json','vite.config.js','index.html','LICENSE','LICENSING.md','README.md'])copy(path.join(root,name),path.join(source,name));
+ for(const name of ['package.json','package-lock.json','vite.config.js','index.html','reroll-review.html','LICENSE','LICENSING.md','README.md'])copy(path.join(root,name),path.join(source,name));
  fs.writeFileSync(path.join(source,'BUILDING.txt'),`NIKKE Photos ${tag} corresponding application source\nNode 24 / npm, Python 3.12 x64.\nInstall lockfile dependencies using npm ci. Run npm run build for the UI.\nAutomation dependencies are pinned in automation/maanikke/requirements.txt.\nThe release builder accepts the existing fixed development Python environment.\nGame artwork and other third-party assets retain their separate rights.\n`);
  sanitize(source);
  const file=path.join(appDir,`dist/about/NIKKE-Photos-${tag}-source.zip`);
@@ -32,7 +32,7 @@ async function main(){
  for(const d of [appDir,resources,buildDir,env.TEMP,env.ELECTRON_BUILDER_CACHE])fs.mkdirSync(d,{recursive:true});
  node('desktop-scripts/build-tools.cjs');node('node_modules/vite/bin/vite.js',['build','--configLoader','native']);
  cp('dist');for(const name of ['LICENSE','LICENSING.md','README.md'])cp(name);
- const modules=['main.cjs','preload.cjs','live-reroll.cjs','reroll-overlay.cjs','reroll-overlay.html','damage-simulator.cjs','blablalink.cjs','blablalink-data.cjs','blablalink-export.mjs','official-cdk.cjs','arena-calculator.cjs','embedded-web.cjs','story-model.cjs','story-reader.cjs','storage-paths.cjs','capture-source.cjs','source-picker.cjs','windows-capture.cjs','windows-capture.ps1','windows-capture.cs','resource-income-model.mjs','resource-income-store.mjs','automation-paths.cjs','maanikke.cjs','maanikke-admin.cjs','maanikke-collection.cjs','maanikke-screenshots.cjs'];
+ const modules=['main.cjs','preload.cjs','live-reroll.cjs','reroll-overlay.cjs','reroll-overlay.html','reroll-review.cjs','damage-simulator.cjs','blablalink.cjs','blablalink-data.cjs','blablalink-export.mjs','official-cdk.cjs','arena-calculator.cjs','embedded-web.cjs','story-model.cjs','story-reader.cjs','storage-paths.cjs','capture-source.cjs','source-picker.cjs','windows-capture.cjs','windows-capture.ps1','windows-capture.cs','resource-income-model.mjs','resource-income-store.mjs','automation-paths.cjs','maanikke.cjs','maanikke-admin.cjs','collection-overlay.cjs','collection-log.cjs','collection-log.html','maanikke-collection.cjs','maanikke-screenshots.cjs'];
  for(const name of modules)cp('electron/'+name);
  fs.writeFileSync(path.join(appDir,'package.json'),JSON.stringify({name:pkg.name,version:pkg.version,description:pkg.description,author:pkg.author,license:pkg.license,main:'electron/main.cjs',dependencies:{}},null,2));
  cp('automation/maanikke',resources);cp('scripts/ocr-equipment.mjs',resources);

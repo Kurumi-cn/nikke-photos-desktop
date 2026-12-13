@@ -119,7 +119,11 @@ function createCollection({project,cacheRoot,screenshots,shortcuts,launch=execut
   const entry=job.status.draft[code];
   if(!entry||entry.status==='skipped'||entry.status==='complete'||!entry.captureComplete)return;
   if(SLOTS.some(slot=>!entry.equipment[slot]||entry.equipment[slot].status==='pending'))return;
-  entry.status='complete';persist(job);screenshots.characterDone(job.screenshotTask,code);log(job,'完成 '+entry.name);
+  entry.status='complete';
+  const timing=entry.timing;
+  if(timing)timing.ocrSeconds=Object.values(entry.equipment).reduce((sum,item)=>sum+(item.ocrMs||0),0)/1000;
+  persist(job);screenshots.characterDone(job.screenshotTask,code);
+  log(job,'完成 '+entry.name+(timing?' · 采集 '+timing.seconds.toFixed(1)+'s · '+timing.frames+' 帧 · 重试 '+timing.retries+' 次 · OCR '+timing.ocrSeconds.toFixed(1)+'s':''));
  }
  function queueEquipment(job,event,png,imageId){
   const {nameCode,slot,classification}=event.data;
@@ -128,14 +132,16 @@ function createCollection({project,cacheRoot,screenshots,shortcuts,launch=execut
   const generation=job.generations[nameCode];
   // Persist intake before replying. This file remains readable until OCR ends,
   // even when navigation has already moved to another role or returned home.
-  entry.equipment[slot]={slot,classification,status:'pending',rows:[],imageId,capturedAt:event.savedAt*1000};
+  const snapshot={imageId,capturedAt:event.savedAt*1000,view:event.data.view==='detail'||classification==='unequipped'?'detail':'popup'};
+  entry.equipment[slot]={slot,classification,status:'pending',rows:[],...snapshot};
   screenshots.holdReview(imageId);job.status.reviewImageIds??=[];job.status.reviewImageIds.push(imageId);
   job.status.pendingOCR++;persist(job);
   job.ocrTail=job.ocrTail.then(async()=>{
    try{
+    const started=performance.now();
     const result=await readEquipment(job,event,png);
     if(job.generations[nameCode]===generation&&job.status.draft[nameCode]?.status!=='skipped'){
-     job.status.draft[nameCode].equipment[slot]={...result,imageId,capturedAt:event.savedAt*1000};persist(job);
+     job.status.draft[nameCode].equipment[slot]={...result,...snapshot,ocrMs:classification==='overload'?performance.now()-started:0};persist(job);
     }
    }finally{
     job.status.pendingOCR--;
@@ -174,6 +180,7 @@ function createCollection({project,cacheRoot,screenshots,shortcuts,launch=execut
   if(event.kind==='character'){
    const code=event.data.nameCode,entry=job.status.draft[code];
    if(!entry||SLOTS.some(slot=>!entry.equipment[slot]))throw Error('角色四槽结果尚未保存');
+   entry.timing=event.data.timing;
    entry.captureComplete=true;entry.status='recognizing';persist(job);finishCharacter(job,code);
    if(entry.status!=='complete')log(job,'截图完成 '+entry.name+'，后台识别中');
   }
@@ -184,7 +191,7 @@ function createCollection({project,cacheRoot,screenshots,shortcuts,launch=execut
    const {searchTerm,clientSize}=frame||event.data;
    const searchEvidence={searchTerm,clientSize,imageId:frame?.imageId};
    if(frame)screenshots.markException(frame.imageId,code);
-   job.status.draft[code]={nameCode:code,name:byCode.get(code).nameCn,status:'skipped',reason:String(event.data.reason).slice(0,500),equipment:{},searchEvidence};
+   job.status.draft[code]={nameCode:code,name:byCode.get(code).nameCn,status:'skipped',reason:String(event.data.reason).slice(0,500),equipment:{},searchEvidence,timing:event.data.timing};
    persist(job);screenshots.characterDone(job.screenshotTask,code);log(job,'跳过 '+byCode.get(code).nameCn+'：'+event.data.reason);
   }
   if(event.kind==='done'){
@@ -315,6 +322,6 @@ function createCollection({project,cacheRoot,screenshots,shortcuts,launch=execut
    throw error;
   }
  }
- return {start,status,preferences,editRow,editLevel,reviewDone,archiveReceipt,clearSession,pause,cancel,wait:()=>promise||Promise.resolve(status()),active:()=>!!active};
+ return {start,status,preferences,editRow,editLevel,reviewDone,archiveReceipt,clearSession,pause,cancel,warn:message=>{if(active)appendLog(active,message)},wait:()=>promise||Promise.resolve(status()),active:()=>!!active};
 }
 module.exports={createCollection,normalizeRows,emptyRows};

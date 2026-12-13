@@ -154,6 +154,13 @@ export default function StatsPage() {
   }
 
   const sortByElement = () => setSelectedCodes((prev) => sortCodesByElement(prev))
+  const sortByTier = () => {
+    const ranked = [...rows].sort((a, b) => b.stats.tierScore - a.stats.tierScore)
+    const visible = new Set(rows.map(row => row.character.nameCode))
+    // 仅重排参与统计的角色，未录齐的角色保留原位置。
+    let index = 0
+    setSelectedCodes(selectedCodes.map(code => visible.has(code) ? ranked[index++].character.nameCode : code))
+  }
 
   // 表格配置码（NKP2 类型 1）：只带角色号与行序，练度数据由 BOT 从对方自己的存档里取
   const shareableCodes = rows.filter(({ character }) => !character.isCustom).map(({ character }) => character.nameCode)
@@ -239,13 +246,14 @@ export default function StatsPage() {
       <div className="page-head">
         <div>
           <h1>{t('词条统计')}</h1>
-          <div className="desc">{t('汇总已录入角色的装备词条累加值；可拖拽行排序、按属性排列，导出高清图片或给 BOT 的表格码')}</div>
+          <div className="desc">{t('可拖拽行排序、按属性或总阶数排列，导出高清图片或给 BOT 的表格码')}</div>
         </div>
         <button type="button" className="btn stats-edit-btn" onClick={() => setEditOpen(true)}>
           {t('编辑表格角色')}
         </button>
         <div className="head-actions">
           <button type="button" className="btn" onClick={sortByElement} disabled={rows.length < 2}>{t('按属性排列')}</button>
+          <button type="button" className="btn" onClick={sortByTier} disabled={rows.length < 2}>{t('按总阶数降序')}</button>
           <button type="button" className="btn" onClick={() => setPreviewOpen(true)} disabled={rows.length === 0}>{t('放大预览')}</button>
           <button type="button" className="btn" onClick={() => setTableCodeOpen(true)} disabled={rows.length === 0}>{t('导出表格码')}</button>
           <button type="button" className="btn btn-primary" onClick={handleExport} disabled={exporting || rows.length === 0}>
@@ -302,6 +310,7 @@ export default function StatsPage() {
           selectedCodes={selectedCodes}
           credit={credit}
           onToggle={toggleCharacter}
+          onAdd={(codes) => setSelectedCodes(prev => [...prev, ...codes])}
           onClear={() => setSelectedCodes([])}
           onCreditChange={setCredit}
           onClose={() => setEditOpen(false)}

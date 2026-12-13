@@ -94,7 +94,7 @@ export default function CollectionPanel({bridge,disabled,hwnd,onActive,includeSc
   try{
    if(command==='collectionStart')await bridge.request('collectionPreferences',{nameCodes:args.nameCodes,keys})
    const v=await bridge.request(command,args);setStatus(v);activeCallback.current?.(!!v.active)
-   if(command==='collectionStart'){setCodes(args.nameCodes);setTab('progress')}
+   if(command==='collectionStart'&&!v.capacityCanceled){setCodes(args.nameCodes);setTab('progress')}
   }catch(e){setError(e.message)}finally{revision.current++;setBusy(false)}
  }
  function select(code){setSaveNote('');setCodes(old=>old.includes(code)?old.filter(v=>v!==code):[...old,code])}

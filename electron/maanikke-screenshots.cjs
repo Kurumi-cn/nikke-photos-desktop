@@ -80,6 +80,14 @@ function createScreenshotStore({cacheRoot,now=Date.now}){
   try{persist();}catch(error){delete state.tasks[id];throw error;}
   return id;
  }
+ function estimate(count,width){
+  sweep();
+  const disk=fs.statfsSync(directory(state.settings.directory));
+  const available=Math.min(state.settings.maxMiB*1048576-totalBytes,disk.bavail*disk.bsize);
+  const samples=state.equipmentSizes?.[width]||[];
+  const average=samples.length?samples.reduce((a,b)=>a+b,0)/samples.length:(width===2560?3.4:2.2)*1048576;
+  return {required:Math.ceil(average*4*count),available,history:samples.length};
+ }
  function add({taskId,kind='process',character=null,png,savedAt=now()}){
   if(state.tasks[taskId]?.status!=='active'||!['process','equipment','exception'].includes(kind))throw Error('截图任务或类别无效');
   if(kind==='equipment'&&(!character||typeof character!=='string'))throw Error('装备截图需要角色标识');
@@ -89,6 +97,15 @@ function createScreenshotStore({cacheRoot,now=Date.now}){
   if(totalBytes+png.length>state.settings.maxMiB*1024*1024)throw Error('截图空间达到上限，请清理或提高容量上限；未删除运行中或保留期内的截图');
   const root=directory(state.settings.directory),id=crypto.randomUUID(),filename=id+'.png';
   fs.writeFileSync(path.join(root,filename),png,{flag:'wx'});
+  if(kind==='equipment'&&png.length>=24){
+   const width=png.readUInt32BE(16);
+   if(width===1920||width===2560){
+    state.equipmentSizes??={};
+    const samples=state.equipmentSizes[width]??=[];
+    samples.push(png.length);
+    if(samples.length>80)samples.shift();
+   }
+  }
   sizes.set(id,png.length);totalBytes+=png.length;
   state.entries.push({id,filename,directory:root,taskId,kind,character,savedAt});persist();return id;
  }
@@ -126,6 +143,6 @@ function createScreenshotStore({cacheRoot,now=Date.now}){
   persist();return sweep();
  }
  if(state.entries.length)refresh();
- return {stats,refresh,beginTask,add,characterDone,endTask,markException,holdReview,releaseReview,read,settings,changeDirectory,startup,clean:()=>remove(()=>true)};
+ return {stats,refresh,estimate,beginTask,add,characterDone,endTask,markException,holdReview,releaseReview,read,settings,changeDirectory,startup,clean:()=>remove(()=>true)};
 }
 module.exports={createScreenshotStore,DAY};

@@ -15,9 +15,9 @@ from worker import Service,ROOT,encode_png
 from admin_once import owner_alive
 from win32_metadata import elevation
 from collection_roster import load_collection_roster,search_term
-from collection_vision import candidates,choose_candidate,needs_card_name,safe_point,element,name_fragment_matches,popup_outside_box,search_query_matches
+from collection_vision import candidates,choose_candidate,needs_card_name,rapunzel_badge,safe_point,element,name_fragment_matches,popup_outside_box,search_query_matches
 from collection_vision import popup_surface_ready,popup_signature,popup_unchanged,active_nav_button,HOME_BUTTON,BACK_BUTTON
-from collection_vision import LAYOUT_SIZE,navigation_frame
+from collection_vision import LAYOUT_SIZE,navigation_frame,list_toolbar_visible,list_filters,BURST_CENTERS
 from collection_vision import COLLECTIBLE_TOGGLE_BOXES,collectible_controls,detail_attributes_visible
 
 PROJECT=ROOT.parents[1]
@@ -46,6 +46,7 @@ class PopupDismissalUnconfirmed(Exception):pass
 class HomeReturnUnconfirmed(Exception):pass
 class WallpaperRevealUnconfirmed(Exception):pass
 class SearchInputUnconfirmed(Exception):pass
+class TransitionUnconfirmed(Exception):pass
 
 def atomic(file,data):
     temp=file.with_suffix('.next')
@@ -129,7 +130,7 @@ class Pages:
             else:page='equipment_unknown'
         elif detail := self.detail_page():
             page=detail
-        elif self.ocr([0,0,160,65],'^妮姬$')['hit'] and self.ocr([1070,190,185,65],'战斗力')['hit']:page='list'
+        elif self.is_page('list'):page='list'
         elif self.matches_two(OUTPOST_BUTTONS):page='outpost'
         else:
             central=sum(self.ocr(roi,text)['hit'] for roi,text in [([410,770,350,180],'前哨基地'),([1180,640,340,180],'方舟'),([1160,790,370,180],'作战出击'),([400,650,340,150],'商店')])
@@ -140,14 +141,29 @@ class Pages:
                 page=next((key for key,name in SHOP_NAMES.items() if name in titles),'unknown')
                 if page=='unknown' and self.matches_two(ARK_CARD_LABELS):page='ark'
         self.cache['page']=page;return page
+    def filter_state(self):
+        if 'filters' not in self.cache:
+            state=list_filters(self.image)
+            if state and state[0]:
+                if not self.ocr([0,0,160,65],'^妮姬$')['hit']:state=None
+            elif state and not self.is_page('list'):state=None
+            self.cache['filters']=state
+        return self.cache['filters']
     def is_page(self,expected):
+        if expected=='filter_menu':
+            state=self.filter_state()
+            return bool(state and state[0])
         if 'page' in self.cache:return self.cache['page']==expected
         key=('expected-page',expected)
         if key not in self.cache:
             if expected=='list':
                 # Search only the known next state's anchors. Do not scan
                 # detail/hall OCR paths on every list/input polling frame.
-                self.cache[key]=not self.match('close',[680,0,560,280])['hit'] and self.ocr([0,0,160,65],'^妮姬$')['hit'] and self.ocr([1070,190,185,65],'战斗力')['hit']
+                self.cache[key]=(
+                    not self.match('close',[680,0,560,280])['hit']
+                    and self.ocr([0,0,160,65],'^妮姬$')['hit']
+                    and (self.ocr([1108,193,80,54],'战斗力')['hit'] or list_toolbar_visible(self.image))
+                )
             else:self.cache[key]=self.page()==expected
         return self.cache[key]
     def detail_matches(self,character):
@@ -214,15 +230,35 @@ class Collector:
         self.paused_seconds=0.
         self.frame_size=None
         self.timings={}
+        self.role_stats=None
+        self.role_history={}
+    def start_stats(self,code):
+        self.role_started=self.active_time()
+        self.role_stats={'frames':0,'retries':0,'waitSeconds':0.,'pngSeconds':0.}
+        self.role_history[code]=self.role_stats
+    def retry(self,label):
+        if self.role_stats is not None:self.role_stats['retries']+=1
+        self.progress(label)
     def timing(self,kind,started):
         value=self.timings.setdefault(kind,{'count':0,'seconds':0.0})
         value['count']+=1;value['seconds']+=time.monotonic()-started
     def delay(self,seconds):
         started=time.monotonic();time.sleep(seconds);self.timing('configuredDelay',started)
     def save_timings(self):
-        atomic(self.folder/'timings.json',{'elapsedSeconds':time.monotonic()-self.started,'stages':self.timings,'recognition':getattr(self.pages,'timings',{})})
+        atomic(self.folder/'timings.json',{'elapsedSeconds':time.monotonic()-self.started,'stages':self.timings,'recognition':getattr(self.pages,'timings',{}),'characters':self.role_history})
     def progress(self,phase,**extra):
-        self.state.update(phase=phase,updatedAt=time.time(),inputRequests=self.actions,**extra);atomic(self.folder/'progress.json',self.state)
+        self.state.update(phase=phase,updatedAt=time.time(),inputRequests=self.actions,**extra)
+        if self.role_stats is not None:
+            self.state['metrics']={'seconds':round(self.active_time()-self.role_started,1),
+                                   'frames':self.role_stats['frames'],'retries':self.role_stats['retries']}
+        else:self.state.pop('metrics',None)
+        history=self.state.setdefault('recent',[])
+        text={'completed':'已返回大厅，等待后台识别','paused':'采集已暂停','确认hall':'确认大厅'}.get(phase,phase)
+        message=text if not self.state.get('currentName') else self.state['currentName']+' · '+text
+        if not history or history[-1]['message']!=message:
+            history.append({'at':self.state['updatedAt']*1000,'message':message})
+            del history[:-5]
+        atomic(self.folder/'progress.json',self.state)
     def active_time(self):
         return time.monotonic()-self.paused_seconds
     def guard(self,input_action=False,ignore_cancel=False):
@@ -252,6 +288,7 @@ class Collector:
         if image and self.s and self.s.last is not None:
             encoded=time.monotonic()
             png=encode_png(self.s.last,compress_level=3 if kind=='equipment' else 6)
+            if self.role_stats is not None:self.role_stats['pngSeconds']+=time.monotonic()-encoded
             self.timing('equipmentPngEncode' if kind=='equipment' else 'evidencePngEncode',encoded)
             (spool/(str(number)+'.png')).write_bytes(png)
         atomic(spool/(str(number)+'.json'),{'id':number,'kind':kind,'data':data or {},'image':bool(image),'savedAt':time.time()})
@@ -267,6 +304,7 @@ class Collector:
         return result.get('result')
     def capture(self,record=True):
         self.guard();started=time.monotonic();captured=self.s.capture(export=False)
+        if self.role_stats is not None:self.role_stats['frames']+=1
         size=self.s.last.shape[1::-1]
         if self.frame_size is not None and self.frame_size!=size:
             raise RuntimeError('采集期间游戏客户区尺寸已改变，请重新启动采集')
@@ -278,6 +316,7 @@ class Collector:
             self.progress(self.state['phase'],captureBackend=backend,captureFallback=captured.get('captureFallback',False))
         if record:self.emit('frame',{'phase':self.state['phase']},True)
     def wait(self,predicate,label,initial=.7,timeout=20,confirmations=2,record=True,interval=.65):
+        begin=self.active_time()
         self.progress(label);self.delay(initial);deadline=self.active_time()+timeout;consecutive=0
         last_pause=self.paused_seconds
         while self.active_time()<deadline:
@@ -290,9 +329,40 @@ class Collector:
                 # Persist one final evidence frame, not every unsuccessful poll.
                 # Multi-frame checks still use separate native captures.
                 if record:self.emit('frame',{'phase':label},True)
+                if self.role_stats is not None:self.role_stats['waitSeconds']+=self.active_time()-begin
                 self.save_timings();return
             self.delay(interval)
+        if self.role_stats is not None:self.role_stats['waitSeconds']+=self.active_time()-begin
         raise PageDeviation('等待页面确认超时：'+label)
+    def transition(self,label,locate,source,ready,confirmation,initial=.4,interval=.2):
+        # Never repeat an action just because its destination is slow to appear.
+        def target():
+            return locate() if self.pages.is_page(source) and not ready() else None
+        self.click(label,target,{source},fresh=source=='detail_wallpaper_hidden')
+        started=self.active_time()
+        unchanged=0
+        can_retry=True
+        pause=self.paused_seconds
+        def check():
+            nonlocal unchanged,can_retry,pause
+            if pause!=self.paused_seconds:
+                unchanged=0
+                pause=self.paused_seconds
+            if ready():
+                can_retry=False
+                return True
+            if can_retry and self.active_time()-started>=1:
+                unchanged=unchanged+1 if target() else 0
+                if unchanged>=2:
+                    self.retry('重试'+label)
+                    self.click('重试'+label,target,{source},fresh=False)
+                    can_retry=False
+                    self.delay(initial)
+            return False
+        try:self.wait(check,confirmation,initial=initial,interval=interval,record=False)
+        except PageDeviation as error:
+            if not can_retry:raise TransitionUnconfirmed('未能稳定确认：'+confirmation) from error
+            raise
     def input(self,label,call=None,locate=None):
         self.guard(True)
         if call and self.paused_seconds and self.frame_captured_at is None:
@@ -321,7 +391,9 @@ class Collector:
             age=None if self.frame_captured_at is None else time.monotonic()-self.frame_captured_at
             reused=not fresh and age is not None and 0<=age<=.75
             if not reused:self.capture(False)
-            valid=self.pages.is_page('list') if allowed=={'list'} else self.pages.page() in allowed
+            if allowed=={'filter_menu'}:valid=self.pages.is_page('filter_menu')
+            elif allowed=={'list'}:valid=self.pages.is_page('list')
+            else:valid=self.pages.page() in allowed
             if not valid:raise PageDeviation('点击前页面已改变：'+label)
             target=box() if callable(box) else box
             if target is None:raise PageDeviation('点击前未找到可用按钮：'+label)
@@ -342,9 +414,10 @@ class Collector:
         else:
             self.recognized_click('关闭装备弹窗',result,{'overload','non_overload','equipment_unknown'},fresh=not from_snapshot)
         # A failed dismissal stops; do not add an unverified second click.
-        try:self.wait(lambda:self.pages.page()=='detail','确认角色详情',initial=.15,confirmations=1,record=False,interval=.15)
+        try:self.wait(lambda:self.pages.page()=='detail' and not self.pages.match('close',[680,0,560,280])['hit']
+                      and (not from_snapshot or self.pages.equipment_tab()),'确认装备弹窗已关闭',initial=.15,record=False,interval=.15)
         except PageDeviation as error:raise PopupDismissalUnconfirmed('装备弹窗退出未确认，已停止，未补点') from error
-    def ensure(self,target,*,record=True):
+    def ensure(self,target,*,record=False):
         for _ in range(4):
             self.capture(False)
             page=self.pages.page()
@@ -364,8 +437,8 @@ class Collector:
                     continue
                 if page_name:raise PageDeviation(f'已识别{page_name}，未找到可用的小房子，请关闭弹窗或手动返回大厅')
             if page in DETAIL_PAGES:
-                self.recognized_click('返回角色列表',self.pages.ocr([0,990,140,65],'返回'),{page},fresh=False)
-                self.wait(lambda:self.pages.is_page('list'),'确认返回列表',initial=.15,interval=.2,record=False)
+                self.transition('返回角色列表',lambda:self.ocr_box([0,990,140,65],'返回'),page,
+                                lambda:self.pages.is_page('list'),'确认返回列表',initial=.15)
                 if target=='list':return
                 continue
             if page=='list' and target=='hall':
@@ -373,9 +446,12 @@ class Collector:
                 self.wait(lambda:self.pages.page()=='hall','确认大厅',initial=1.5,record=record);return
             if page=='hall' and target=='list':
                 self.recognized_click('进入妮姬列表',self.pages.ocr([675,945,145,130],'^妮姬$'),{'hall'})
-                self.wait(lambda:self.pages.is_page('list'),'确认妮姬列表',initial=1.5);return
+                self.wait(lambda:self.pages.is_page('list'),'确认妮姬列表',initial=.7,interval=.25,record=False);return
             raise PageDeviation('未识别当前页面，左下角未确认成组的蓝色“返回”和小房子，请手动返回大厅或妮姬列表')
         raise PageDeviation('已达到受限恢复次数，请检查游戏页面')
+    def ocr_box(self,roi,text):
+        result=self.pages.ocr(roi,text)
+        return result['box'] if result['hit'] else None
     def query_matches(self,name):
         # Stop before the clear icon (x≈1076); it was intermittently merged
         # into QUEEN's text as "|×". Keep the existing OCR score threshold.
@@ -390,6 +466,7 @@ class Collector:
             if attempt and self.query_matches(name):return
             if not self.pages.ocr([735,286,375,58],'搜索妮姬的名字')['hit']:
                 raise SearchInputUnconfirmed('搜索框不是已确认的空状态，未重复输入')
+            if attempt:self.retry('重新聚焦空搜索框')
             self.click('聚焦搜索框' if not attempt else '重新聚焦空搜索框',[760,300,290,28],{'list'},fresh=False)
             self.delay(.35)
             if attempt:
@@ -406,20 +483,58 @@ class Collector:
                     raise SearchInputUnconfirmed('搜索文字未确认，已停止；没有重复拼接或提交搜索') from error
                 self.progress('搜索框仍为空，重新聚焦一次')
         raise SearchInputUnconfirmed('搜索框未进入输入状态，已停止')
+    def reset_list_filters(self):
+        previous=None
+        attempts={}
+        while True:
+            candidate=None
+            def stable():
+                nonlocal candidate
+                state=self.pages.filter_state()
+                same=state is not None and state==candidate
+                candidate=state
+                return same
+            # The first frame establishes a candidate, two more must agree.
+            self.wait(stable,'确认妮姬列表筛选',initial=.55 if previous else .2,
+                      timeout=6,interval=.25,confirmations=2,record=False)
+            menu,stages,funnel=candidate
+            if menu:
+                if funnel:label,box='清空列表筛选',[1157,238,90,30]
+                else:label,box='收起筛选面板',[962,129,104,34]
+            elif stages:
+                stage=stages[0]
+                label,box=f'取消爆裂 {stage} 阶段筛选',[BURST_CENTERS[stage-1]-25,199,50,40]
+            elif funnel:label,box='展开列表筛选',[1077,202,62,32]
+            else:return
+            # Retry once only if the entire toolbar stayed unchanged.
+            attempts[label]=attempts.get(label,0)+1
+            if attempts[label]>2 or (attempts[label]==2 and previous!=candidate):
+                raise PageDeviation('未确认筛选已恢复，已停止：'+label)
+            if attempts[label]==2:self.retry('重试'+label)
+            previous=candidate
+            self.click(label,lambda:box if self.pages.filter_state()==candidate else None,
+                       {'filter_menu'} if menu else {'list'},fresh=False)
     def search(self,character):
         name=search_term(character);self.ensure('list')
-        if not self.pages.ocr([735,286,375,58],'搜索妮姬的名字')['hit']:
-            clear=self.pages.match('clear',[1065,285,50,65])
-            if clear['hit']:self.recognized_click('清空搜索',clear,{'list'},fresh=False)
-            else:self.recognized_click('展开搜索',self.pages.match('search',[650,175,120,95]),{'list'})
-        # The placeholder may precede the end of Unity's clear/focus transition.
-        self.wait(lambda:self.pages.is_page('list') and self.pages.ocr([735,286,375,58],'搜索妮姬的名字')['hit'],'等待空搜索框稳定',initial=.2,confirmations=2,interval=.15,record=False)
+        def empty():return self.pages.is_page('list') and self.pages.ocr([735,286,375,58],'搜索妮姬的名字')['hit']
+        if empty():
+            self.wait(empty,'等待空搜索框稳定',initial=.2,interval=.15,record=False)
+        else:
+            clear=self.pages.match('clear',[1065,285,50,65])['hit']
+            original=Pages.texts(self.pages.ocr([735,286,330,58])) if clear else None
+            def locate():
+                if clear and Pages.texts(self.pages.ocr([735,286,330,58]))!=original:return None
+                if not clear and self.pages.match('clear',[1065,285,50,65])['hit']:return None
+                button=self.pages.match('clear',[1065,285,50,65]) if clear else self.pages.match('search',[650,175,120,95])
+                return button['box'] if button['hit'] else None
+            self.transition('清空搜索' if clear else '展开搜索',locate,'list',empty,'等待空搜索框稳定',initial=.35 if clear else .4,interval=.15)
         self.enter_search_text(name)
         self.click('提交角色搜索',[1117,300,57,28],{'list'},fresh=False)
         previous=None
+        unresolved=0
         items=[]
         def results_ready():
-            nonlocal previous,items
+            nonlocal previous,items,unresolved
             if not self.pages.is_page('list') or not self.query_matches(name):
                 previous=None
                 return False
@@ -432,6 +547,8 @@ class Collector:
             if len(items)>1 or variants:items=candidates(self.pages.image)
             if variants:
                 for item in items:
+                    if character['nameCode']=='5040' and item['element']=='Iron':
+                        item['variantCode']=rapunzel_badge(self.pages.image,item['box'])
                     if needs_card_name(item,character):
                         x,y,_,_=item['box']
                         left=x+34
@@ -440,11 +557,19 @@ class Collector:
                         box=label['box']
                         if label['hit'] and left<box[0] and box[0]+box[2]<left+94:
                             item['name']=''.join(self.pages.texts(label))
+                            item['nameX']=box[0]
             # A different variant's scrolling caption may change between frames.
             # Only a change in whether its name matches this target affects our decision.
-            key=(self.paused_seconds,[(i['box'],i.get('element'),i.get('burst'),search_query_matches(name,[i.get('name','')])) for i in items])
+            key=(self.paused_seconds,[(i['box'],i.get('element'),i.get('burst'),i.get('variantCode'),
+                  i.get('nameX') if search_query_matches(name,[i.get('name','')]) else None) for i in items])
             unchanged=key==previous
             previous=key
+            if unchanged and variants and unresolved<6 and any(needs_card_name(i,character) for i in items):
+                try:choose_candidate(items,character)
+                except RuntimeError:
+                    unresolved+=1
+                    self.retry('复核同名角色')
+                    return False
             return unchanged
         evidence={'phase':'等待搜索结果','nameCode':character['nameCode'],'searchTerm':name,'clientSize':list(self.frame_size)}
         try:self.wait(results_ready,'等待搜索结果',initial=1,confirmations=1,interval=.25,record=False)
@@ -455,56 +580,111 @@ class Collector:
             if len(items)>8:raise SkipRole('搜索结果过多，无法可靠判别')
             raise SkipRole('搜索结果未收敛，无法可靠判别')
         confirmed_pause=self.paused_seconds
-        self.emit('frame',evidence,True)
-        if len(items)>1 and not character.get('searchAlternatives'):
-            for item in items:
-                x,y,_,_=item['box'];item['name']=''.join(self.pages.texts(self.pages.ocr([x+34,y+180,94,36])))
-        try:chosen,reason=choose_candidate(items,character)
-        except RuntimeError as error:raise SkipRole(str(error)) from error
+        def select():
+            if len(items)>1 and not character.get('searchAlternatives'):
+                for item in items:
+                    x,y,_,_=item['box'];item['name']=''.join(self.pages.texts(self.pages.ocr([x+34,y+180,94,36])))
+            return choose_candidate(items,character)
+        try:chosen,reason=select()
+        except RuntimeError as error:
+            self.emit('frame',evidence,True)
+            raise SkipRole(str(error)) from error
+        confirmed_at=self.frame_captured_at
         self.emit('candidate',{'nameCode':character['nameCode'],'candidates':items,'chosen':chosen,'reason':reason})
         def chosen_box():
             if self.paused_seconds!=confirmed_pause:raise PageDeviation('恢复后重新核对角色搜索结果')
+            if self.frame_captured_at!=confirmed_at:
+                if not results_ready():raise PageDeviation('搜索结果已变化，重新核对角色')
+                try:fresh,_=select()
+                except RuntimeError as error:raise PageDeviation('候选身份已变化') from error
+                if fresh['box']!=chosen['box']:raise PageDeviation('目标位置已变化')
             x,y,_,_=chosen['box']
             return [x+24,y+42,79,126]
         self.click('打开目标角色',chosen_box,{'list'},fresh=False)
-        self.wait(lambda:self.pages.page() in DETAIL_PAGES,'确认角色详情',initial=.4,confirmations=1,interval=.2)
+        last=None
+        def detail_ready():
+            nonlocal last
+            page=self.pages.page()
+            active=page=='detail' and self.pages.equipment_tab()
+            if page=='detail' and not active and not self.pages.ocr(EQUIPMENT_TAB_ROI,'装备')['hit']:
+                last=None
+                return False
+            current=(self.paused_seconds,page,active)
+            stable=last==current and page in DETAIL_PAGES
+            last=current
+            return stable
+        self.wait(detail_ready,'确认角色详情',initial=.4,confirmations=1,interval=.2,record=False)
+    def slot_status(self,index):
+        states=[]
+        pause=self.paused_seconds
+        for attempt in range(3):
+            if attempt:
+                self.delay(.25)
+            self.capture(False)
+            if self.paused_seconds!=pause or self.pages.page()!='detail' or not self.pages.equipment_tab():
+                raise PageDeviation('装备读取时已离开装备栏')
+            states.append(self.pages.slot_state(index))
+            if states==['equipped']:return 'equipped'
+        return 'unequipped' if states==['unequipped']*3 else 'unknown'
+    def read_level(self,classification):
+        level=equipment_level(self.pages)
+        if level is not None:return level
+        signature=popup_signature(self.pages.image)
+        pause=self.paused_seconds
+        for _ in range(2):
+            self.retry('重新识别强化等级')
+            self.delay(.2)
+            self.capture(False)
+            if (pause!=self.paused_seconds or self.pages.page()!=classification
+                    or not popup_surface_ready(self.pages.image)
+                    or not popup_unchanged(signature,popup_signature(self.pages.image))):
+                raise PageDeviation('强化等级复核时装备弹窗已变化')
+            level=equipment_level(self.pages)
+            if level is not None:return level
+        return None
     def read_character(self,character):
         if self.pages.page()=='detail_wallpaper_hidden':
             box=random.SystemRandom().choice(COLLECTIBLE_TOGGLE_BOXES)
             label='显示珍藏品壁纸侧栏' if box==COLLECTIBLE_TOGGLE_BOXES[0] else '关闭珍藏品壁纸'
-            self.click(label,box,{'detail_wallpaper_hidden'})
             try:
-                self.wait(lambda:self.pages.page()=='detail' and (
+                self.transition(label,lambda:box,'detail_wallpaper_hidden',lambda:self.pages.page()=='detail' and (
                     self.pages.equipment_tab() or self.pages.ocr(EQUIPMENT_TAB_ROI,'装备')['hit']
-                ),'确认珍藏品角色装备栏',initial=.2,interval=.2,record=False)
-            except PageDeviation as error:
+                ),'确认珍藏品角色装备栏',initial=.5)
+            except (PageDeviation,TransitionUnconfirmed) as error:
                 raise WallpaperRevealUnconfirmed('已切换珍藏品开关，但未确认装备栏显示，采集已停止') from error
         if not self.pages.equipment_tab():
-            self.recognized_click('切换装备标签',self.pages.ocr(EQUIPMENT_TAB_ROI,'装备'),{'detail'})
-            self.wait(lambda:self.pages.page()=='detail' and self.pages.equipment_tab(),'确认装备标签',initial=.15,confirmations=1,interval=.15)
+            self.transition('切换装备标签',lambda:self.ocr_box(EQUIPMENT_TAB_ROI,'装备'),'detail',
+                            lambda:self.pages.page()=='detail' and self.pages.equipment_tab(),'确认装备标签')
         for index,(slot,label,box) in enumerate(SLOTS):
             self.progress('读取'+label+'部装备',slot=slot)
             # Identity was resolved on the search page. Inside details, only
             # validate the current page; no scrolling-name OCR or SIFT loop.
-            self.capture(False)
-            if self.pages.page()!='detail':raise PageDeviation('装备读取时已离开角色详情')
-            state=self.pages.slot_state(index)
-            if state=='unknown':
-                self.emit('equipment',{'nameCode':character['nameCode'],'slot':slot,'classification':'equipment_unknown'},True);continue
-            if state=='unequipped':
-                self.emit('equipment',{'nameCode':character['nameCode'],'slot':slot,'classification':'unequipped'},True);continue
-            self.click('打开'+label+'部装备',box,{'detail'},fresh=False)
-            self.wait_popup()
+            state=self.slot_status(index)
+            if state!='equipped':
+                self.emit('equipment',{'nameCode':character['nameCode'],'slot':slot,'view':'detail',
+                          'classification':'unequipped' if state=='unequipped' else 'equipment_unknown'},True)
+                continue
+            def slot_box():
+                return box if self.pages.equipment_tab() and self.pages.slot_state(index)=='equipped' else None
+            self.click('打开'+label+'部装备',slot_box,{'detail'},fresh=False)
+            self.wait_popup(slot_box=slot_box)
             classification=self.pages.page()
-            level=equipment_level(self.pages) if classification in ('overload','non_overload') else None
+            level=self.read_level(classification) if classification in ('overload','non_overload') else None
             self.emit('equipment',{'nameCode':character['nameCode'],'slot':slot,'classification':classification,'level':level},True)
             # Parent acknowledges durable intake, not OCR completion. Reuse
             # the verified popup frame to close without taking another photo.
             self.close_popup(from_snapshot=True)
-        self.emit('character',{'nameCode':character['nameCode']})
-    def wait_popup(self,timeout=20):
+        self.emit('character',{'nameCode':character['nameCode'],'timing':self.finish_stats()})
+    def finish_stats(self):
+        self.role_stats['seconds']=self.active_time()-self.role_started
+        result=self.role_stats
+        self.role_stats=None
+        return result
+    def wait_popup(self,timeout=20,slot_box=None):
         self.progress('等待装备弹窗稳定');started=time.monotonic();settle_start=self.active_time();deadline=settle_start+timeout;previous=None
         last_pause=self.paused_seconds
+        begin=settle_start
+        missed=0
         self.delay(.3)
         while self.active_time()<deadline:
             self.capture(False)
@@ -512,50 +692,67 @@ class Collector:
                 last_pause=self.paused_seconds
                 settle_start=self.active_time()
                 previous=None
+                missed=0
             # Cheap pixel checks reject fading/moving frames before template/OCR.
             if popup_surface_ready(self.pages.image):
+                slot_box=None
                 current=popup_signature(self.pages.image)
                 if previous is not None and self.active_time()-settle_start>=.45 and popup_unchanged(previous,current):
                     self.timing('popupVisualWait',started)
                     classified=time.monotonic();page=self.pages.page();self.timing('popupClassification',classified)
                     if page in ('overload','non_overload','equipment_unknown'):
+                        if self.role_stats is not None:self.role_stats['waitSeconds']+=self.active_time()-begin
                         self.timing('popupSettling',started);return
                     previous=None
                 else:previous=current
-            else:previous=None
+            else:
+                previous=None
+                if slot_box and self.active_time()-settle_start>=1:
+                    missed=missed+1 if self.pages.page()=='detail' and not self.pages.match('close',[680,0,560,280])['hit'] and slot_box() else 0
+                    if missed>=2:
+                        self.retry('重新打开装备')
+                        self.click('重新打开装备',slot_box,{'detail'},fresh=False)
+                        slot_box=None
+                        settle_start=self.active_time()
+                        self.delay(.3)
             self.delay(.12)
+        if missed>=2:raise TransitionUnconfirmed('重试后装备弹窗仍未稳定，已停止')
         raise PageDeviation('装备弹窗未稳定，未保存过渡帧')
     def run(self):
         try:
             if not self.permission():raise RuntimeError('未实际取得管理员权限')
+            self.progress('初始化采集模块')
             self.s=self.service_factory(self.folder/'runtime');self.s.initialize();self.pages=self.pages_factory(self.s)
             target=next((w for w in self.s.windows()['windows'] if w['hwnd']==self.request['target']['hwnd'] and w['pid']==self.request['target']['pid']),None)
             if not target or target['elevated'] is not True:raise RuntimeError('国服窗口身份或权限已变化')
-            self.s.connect(target['hwnd']);self.progress('等待用户准备');self.delay(5)
+            self.s.connect(target['hwnd']);self.progress('初始化完成，5 秒后开始采集');self.delay(5)
             self.capture(False)
-            if self.pages.is_page('list'):
-                self.wait(lambda:self.pages.is_page('list'),'确认当前妮姬列表',initial=.15,interval=.2,record=False)
+            if self.pages.is_page('list') or self.pages.is_page('filter_menu'):
+                self.wait(lambda:self.pages.is_page('list') or self.pages.is_page('filter_menu'),'确认当前妮姬列表',initial=.15,interval=.2,record=False)
                 self.emit('started',{'listConfirmed':True})
             else:
                 self.ensure('hall');self.emit('started',{'hallConfirmed':True})
                 self.ensure('list')
+            self.reset_list_filters()
             done=set(self.request.get('completedCodes',[]))
             for index,character in enumerate(self.request['characters']):
                 if character['nameCode'] in done:continue
+                self.start_stats(character['nameCode'])
                 self.progress('准备角色',currentIndex=index,currentName=character['nameCn'],slot='')
                 self.emit('characterBegin',{'nameCode':character['nameCode'],'index':index})
                 for attempt in range(2):
                     try:
                         self.search(character);self.read_character(character);break
                     except SkipRole as error:
-                        self.emit('skipped',{'nameCode':character['nameCode'],'reason':str(error),
+                        self.emit('skipped',{'nameCode':character['nameCode'],'reason':str(error),'timing':self.finish_stats(),
                                              'searchTerm':search_term(character),'clientSize':list(self.frame_size)})
                         break
                     except PageDeviation:
                         if attempt:raise
-                        self.progress('页面偏离，受限恢复')
+                        self.retry('页面偏离，受限恢复')
                         self.ensure('list');self.emit('characterBegin',{'nameCode':character['nameCode'],'index':index})
                 # Next search performs the single required return/list check.
+            self.progress('准备返回大厅',currentName='',slot='')
             self.ensure('hall');self.progress('completed',slot='')
             self.emit('done',{'returnedToLobby':True,'inputRequests':self.actions})
         except Exception as error:

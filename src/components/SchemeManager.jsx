@@ -8,6 +8,9 @@
 import { useEffect, useRef, useState } from 'react'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import NumField from './NumField.jsx'
+import SkillFields from './SkillFields.jsx'
+import AffectionField from './AffectionField.jsx'
+import CubeEffect from './CubeEffect.jsx'
 import { t, tData } from '../lib/i18n.js'
 import '../styles/schemes.css'
 import { CUBES } from '../lib/cubes.js'
@@ -20,7 +23,6 @@ import {
 
 // 表单按「基础 / 研究所与技能」分两块展示（顺序仍由 SCHEME_FIELD_ROWS 决定）
 const BASIC_ROWS = SCHEME_FIELD_ROWS.filter((row) => row.path[0] !== 'skills')
-const SKILL_ROWS = SCHEME_FIELD_ROWS.filter((row) => row.path[0] === 'skills')
 
 /** 非破坏性写入：path 最多两层（如 ['limitBreak','grade'] 或 ['affection']） */
 const withField = (scheme, path, value) => {
@@ -33,7 +35,7 @@ const withField = (scheme, path, value) => {
  * 新建 / 编辑方案（同一组件，标题不同）。父组件用 key 控制挂载，打开即是最新初值。
  * mode: 'create' | 'edit'
  */
-function SchemeEditor({ mode, initial, schemes, onClose, onSubmit }) {
+function SchemeEditor({ character, mode, initial, schemes, onClose, onSubmit }) {
   const [draft, setDraft] = useState(() => initial)
   const [touched, setTouched] = useState(false)
   const [invalidKeys, setInvalidKeys] = useState(() => new Set())
@@ -83,6 +85,10 @@ function SchemeEditor({ mode, initial, schemes, onClose, onSubmit }) {
 
   const renderRows = (rows) => rows.map(({ path, rangeKey, label }) => {
     const [group, key] = path
+    if (group === 'affection') return (
+      <AffectionField key={group} character={character} value={draft.affection}
+        onChange={value => setIn(path, value)} onValidityChange={markValidity(group)} />
+    )
     return (
       <NumField
         key={path.join('.')}
@@ -151,7 +157,9 @@ function SchemeEditor({ mode, initial, schemes, onClose, onSubmit }) {
 
             <section className="form-block">
               <h3>{t('研究所与技能')}</h3>
-              {renderRows(SKILL_ROWS)}
+              <SkillFields skills={draft.skills}
+                onChange={patch => setIn(['skills'], { ...draft.skills, ...patch })}
+                onValidityChange={(key, valid) => markValidity('skills.' + key)(valid)} />
             </section>
 
             <section className="form-block">
@@ -169,6 +177,7 @@ function SchemeEditor({ mode, initial, schemes, onClose, onSubmit }) {
                   ))}
                 </select>
               </label>
+              <CubeEffect resourceId={draft.cube?.resourceId} compact />
               <NumField
                 label="魔方等级"
                 rangeKey="cubeLevel"
@@ -230,7 +239,7 @@ function SchemeEditor({ mode, initial, schemes, onClose, onSubmit }) {
  *
  * @param {() => void} [onApply] 传入则显示「应用至当前角色」（仅数据录入页这么做）
  */
-export default function SchemeManager({ onApply }) {
+export default function SchemeManager({ character, onApply }) {
   const [schemes, setSchemes] = useState(() => getSchemes())
   const [editor, setEditor] = useState(null) // { mode, scheme }
   const [confirmDelete, setConfirmDelete] = useState(null)
@@ -301,6 +310,7 @@ export default function SchemeManager({ onApply }) {
 
       {editor ? (
         <SchemeEditor
+          character={character}
           key={`${editor.mode}-${editor.scheme.id}`}
           mode={editor.mode}
           initial={editor.scheme}

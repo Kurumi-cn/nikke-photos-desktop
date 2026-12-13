@@ -242,11 +242,11 @@ class Service:
         return {'image':'data:image/png;base64,'+base64.b64encode(png).decode(),'width':image.shape[1],
                 'height':image.shape[0],'capturedAt':time.time(),'target':self.connection,**backend_status}
 
-    def reroll_sample(self):
+    def reroll_sample(self, refresh):
         from reroll import ResultFrames, sample
         if not hasattr(self, 'reroll_frames'):
             self.reroll_frames = ResultFrames()
-        return sample(self, encode_png)
+        return sample(self, encode_png, refresh)
 
     def analyze_image(self, image):
         from PIL import Image
@@ -314,6 +314,24 @@ class Service:
         self.client = None
         if self.agent_log: self.agent_log.close()
 
+def collection_window(target):
+    from ctypes import wintypes
+    user=ctypes.windll.user32
+    hwnd=wintypes.HWND(int(target['hwnd']))
+    pid=wintypes.DWORD()
+    user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+    if pid.value!=target['pid'] or user.IsIconic(hwnd) or not user.IsWindowVisible(hwnd):return None
+    user.GetForegroundWindow.restype=wintypes.HWND
+    user.SetThreadDpiAwarenessContext.restype=wintypes.HANDLE
+    previous=user.SetThreadDpiAwarenessContext(wintypes.HANDLE(-4))
+    try:
+        rect=wintypes.RECT()
+        point=wintypes.POINT()
+        if not user.GetClientRect(hwnd,ctypes.byref(rect)) or not user.ClientToScreen(hwnd,ctypes.byref(point)):return None
+        return {'bounds':[point.x,point.y,rect.right,rect.bottom],'foreground':user.GetForegroundWindow()==hwnd.value}
+    finally:
+        user.SetThreadDpiAwarenessContext(wintypes.HANDLE(previous))
+
 def main():
     service=Service(sys.argv[1])
     try:
@@ -325,7 +343,8 @@ def main():
                 args=request.get('args',{})
                 operations={'initialize':service.initialize,'windows':service.windows,'connect':lambda:service.connect(args.get('hwnd')),
                             'researchOcr':lambda:service.research_ocr(args['png']),
-                            'rerollSample':service.reroll_sample,'capture':service.capture,'analyze':service.analyze,'inputTest':service.input_test}
+                            'collectionWindow':lambda:collection_window(args),
+                            'rerollSample':lambda:service.reroll_sample(args.get('refresh', False)),'capture':service.capture,'analyze':service.analyze,'inputTest':service.input_test}
                 if command not in operations: raise ValueError('Unsupported command')
                 result=operations[command]()
                 response={'id':request['id'],'ok':True,'result':result}

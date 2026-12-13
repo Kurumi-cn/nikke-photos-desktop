@@ -25,6 +25,7 @@ BACK_BUTTON = np.asarray(Image.open(ASSETS/'nav-back.png').convert('RGB'), dtype
 COLLECTIBLE_TOGGLE_BOXES = ([18,893,58,31], [18,932,58,31])
 COLLECTIBLE_LABEL = np.asarray(Image.open(ASSETS/'collectible-label.png').convert('RGB'))[:,:,::-1]
 DETAIL_ATTRIBUTES = np.asarray(Image.open(ASSETS/'detail-attributes.png').convert('RGB'))[:,:,::-1]
+SEARCH_GLYPH = np.asarray(Image.open(ASSETS/'search.png').convert('RGB'))[10:43,14:49].min(axis=2,keepdims=True)>205
 
 def active_nav_button(image, box, template):
     # Shape matching alone also finds the button behind a dimmed modal.
@@ -73,6 +74,43 @@ def template_score(image,template):
     scores=np.sum(centered*b,axis=(-2,-1))/np.maximum(denominator,1)
     return float(scores.max())
 
+def list_toolbar_visible(image,white=205):
+    # The search and burst buttons turn blue when selected. Only their white strokes stay fixed.
+    search=image[198:241,681:728].min(axis=2,keepdims=True)>white
+    if template_score(search,SEARCH_GLYPH)<.85:return False
+    hits=0
+    for stage,center in enumerate((769,835,901),1):
+        # Count vertical strokes away from the shared top and bottom serifs of I, II and III.
+        strip=image[214:225,center-15:center+15].min(axis=2)>white
+        strokes=strip.mean(axis=0)>.8
+        edges=np.flatnonzero(np.diff(strokes,prepend=False,append=False))
+        widths=edges[1::2]-edges[::2]
+        if len(widths)==stage and np.all((widths>=2)&(widths<=6)):
+            hits+=1
+    return hits>=2
+
+BURST_CENTERS=(772,838,904)
+
+def list_filters(image):
+    # The open menu dims the toolbar. Check the reset arrow, two label glyphs,
+    # white gap and the row of sort buttons before accepting the dimmed icons.
+    def dark(x,y,w,h):
+        return (image[y:y+h,x:x+w].max(axis=2)<160).mean()
+    menu=(.12<dark(1161,244,20,18)<.4 and .18<dark(1201,244,32,18)<.6
+          and image[240:265,1183:1198].min()>205 and dark(850,314,395,34)>.45)
+    white=165 if menu else 205
+    if not list_toolbar_visible(image,white):return None
+    # Only the funnel icon and its background are invariant across sort orders.
+    funnel=image[207:232,1078:1100].min(axis=2)>white
+    if not 40<funnel.sum()<220:return None
+    selected=[]
+    for x in (*BURST_CENTERS,1090):
+        b,g,r=np.median(image[205:231,x-16:x+16],axis=(0,1))
+        if b>(170 if menu else 210) and g>120 and r<75:selected.append(True)
+        elif 25<min(b,g,r) and max(b,g,r)<110 and max(b,g,r)-min(b,g,r)<25:selected.append(False)
+        else:return None
+    return menu,tuple(i for i,on in enumerate(selected[:3],1) if on),selected[3]
+
 def _collectible_switch(image, box, enabled):
     x,y,_,_=box
     # Sample both ends inside the track, away from the rounded border and the moving edge.
@@ -119,13 +157,38 @@ def popup_surface_ready(image):
 def popup_signature(image):
     # Restrict comparison to the modal; the animated character outside it is
     # irrelevant. Subsampling makes this much cheaper than another OCR pass.
-    return image[95:935:5,725:1195:5].astype(np.int16)
+    # A changing digit can disappear in the full-panel average. Include the
+    # level badge and the name/value columns, excluding the animated locks.
+    return (image[95:935:5,725:1195:5].astype(np.int16),
+            image[145:313:2,870:990:2].astype(np.int16),
+            image[573:933:2,726:1134:2].astype(np.int16))
 
 def popup_unchanged(previous,current):
-    delta=np.abs(current-previous)
-    return float(delta.mean())<=1.5 and float((delta>12).mean())<=.02
+    delta=np.abs(current[0]-previous[0])
+    if delta.mean()>1.5 or (delta>12).mean()>.02:return False
+    for before,after in zip(previous[1:],current[1:]):
+        changed=np.abs(after-before).max(axis=2)>28
+        if changed.reshape(len(changed)//12,12,-1,12).sum(axis=(1,3)).max()>10:return False
+    return True
 
 BURSTS={name:np.asarray(Image.open(ASSETS/('burst-'+name+'.png')).convert('RGB'))[:,:,::-1] for name in ['Step1','Step2','Step3','AllStep']}
+
+# 16×16 dark strokes inside the second badge, without its common hexagon.
+# Both Rapunzel cards are Iron / Step1, and the variant's caption scrolls.
+RAPUNZEL_BADGES = {
+    code: np.unpackbits(np.frombuffer(bytes.fromhex(bits), dtype=np.uint8)).reshape(16,16,1)
+    for code,bits in {
+        '5040': '0000000000000000300c1838000019300180183000001838300c000000000000',
+        '5123': '0000000003c00cb018885415e005a087b3cfa085e005541518880eb003c00000',
+    }.items()
+}
+
+def rapunzel_badge(image,box):
+    x,y,_,_=box
+    icon=image[y+36:y+63,x+4:x+31]
+    ink=(icon.mean(axis=2,keepdims=True)<190)
+    (score,code),(second,_)=sorted(((template_score(ink,t),c) for c,t in RAPUNZEL_BADGES.items()),reverse=True)
+    if score>=.76 and score-second>=.15:return code
 
 def card_geometry_present(image,x,y,gray=None):
     """Recognize the card frame, independently of portrait color or texture."""
@@ -168,6 +231,7 @@ def candidates(image,details=True):
     return found
 
 def icons_fit(item, character):
+    if item.get('variantCode') and item['variantCode']!=character['nameCode']:return False
     element=item.get('element')
     if element=='Electric':element='Electronic'
     expected=character['element']

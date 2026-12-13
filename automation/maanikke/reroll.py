@@ -48,7 +48,7 @@ class ResultFrames:
         return 'result' if self.stable == 3 else 'same'
 
 
-def sample(service, encode_png):
+def sample(service, encode_png, refresh=False):
     hwnd = wintypes.HWND(int(service.connection['hwnd']))
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = wintypes.HWND
@@ -69,6 +69,6 @@ def sample(service, encode_png):
     crop = result_crop(service.last)
     result = {'phase': service.reroll_frames.update(crop),
               'bounds': [origin.x, origin.y, *service.last.shape[1::-1]]}
-    if result['phase'] == 'result':
+    if result['phase'] == 'result' or (refresh and result['phase'] == 'same'):
         result['png'] = base64.b64encode(encode_png(crop)).decode()
     return result

@@ -307,6 +307,7 @@ export default function DataEntryPage() {
 
       {schemeOpen && character ? (
         <SchemeDialog
+          character={character}
           targetName={displayName(character)}
           onApply={handleSchemeApply}
           onClose={() => setSchemeOpen(false)}

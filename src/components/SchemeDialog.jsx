@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import SchemeManager from './SchemeManager.jsx'
 import { t } from '../lib/i18n.js'
 
-export default function SchemeDialog({ targetName, onApply, onClose }) {
+export default function SchemeDialog({ character, targetName, onApply, onClose }) {
   useEffect(() => {
     const onKeyDown = (event) => {
       if (event.key === 'Escape') onClose()
@@ -32,7 +32,7 @@ export default function SchemeDialog({ targetName, onApply, onClose }) {
               ? t('应用会写入「{name}」的基础、研究所与技能、魔方与收藏品；装备词条不受影响。', { name: targetName })
               : t('应用操作请到「数据录入」页里进行。')}
           </p>
-          <SchemeManager onApply={onApply} />
+          <SchemeManager character={character} onApply={onApply} />
         </div>
 
         <div className="dlg-foot">

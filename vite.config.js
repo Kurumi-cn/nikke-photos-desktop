@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 // base 用相对路径：GitHub Pages 部署在任意子路径下都能直接工作
 export default defineConfig({
   base: './',
+  build: { rolldownOptions: { input: ['index.html', 'reroll-review.html'] } },
   cacheDir: process.env.NIKKE_VITE_CACHE || '../codex temp/nikke-desktop/vite',
   plugins: [react()],
   server: {

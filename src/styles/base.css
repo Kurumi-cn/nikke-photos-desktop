@@ -1388,6 +1388,37 @@ input {
   margin-bottom: 8px;
 }
 
+.affection-presets,
+.skill-presets {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+}
+
+.affection-presets .btn,
+.skill-presets .btn {
+  padding-inline: 4px;
+}
+
+.cube-effect, .cube-effect-inline {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cube-effect {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.cube-effect img { width: 44px; height: 44px; object-fit: contain; }
+.cube-effect strong { display: block; color: var(--text); }
+.cube-effect-inline { margin: -2px 0 8px 84px; }
+.cube-effect small, .cube-effect-inline small { font-size: 11px; white-space: nowrap; }
+
 .form-label {
   color: var(--text-2);
   font-size: 12px;

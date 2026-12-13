@@ -5,6 +5,9 @@ import { loadOcrAssets } from '../lib/ocr/assets.js'
 import { t, tData } from '../lib/i18n.js'
 import NumField, { parseNumber } from './NumField.jsx'
 import EquipmentFields from './EquipmentFields.jsx'
+import SkillFields from './SkillFields.jsx'
+import AffectionField from './AffectionField.jsx'
+import CubeEffect from './CubeEffect.jsx'
 
 // 收藏品品质：SSR（专属珍藏品）只对该角色是珍藏品版本时可选（见 favoriteCharacter）
 const BASE_RARITIES = ['R', 'SR']
@@ -70,7 +73,8 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
           />
           <NumField onValidityChange={valid => reportValidity('突破（星）', valid)} label="突破（星）" value={limit.grade} onChange={(v) => setLimit({ grade: v })} rangeKey="grade" />
           <NumField onValidityChange={valid => reportValidity('核心', valid)} label="核心" value={limit.core} onChange={(v) => setLimit({ core: v })} rangeKey="core" />
-          <NumField onValidityChange={valid => reportValidity('好感度', valid)} label="好感度" value={value.affection} onChange={(v) => set({ affection: v })} rangeKey="affection" />
+          <AffectionField character={character} value={value.affection} onChange={v => set({ affection: v })}
+            onValidityChange={valid => reportValidity('好感度', valid)} />
           <NumField onValidityChange={valid => reportValidity('战斗力', valid)} label="战斗力" value={value.combat} onChange={(v) => set({ combat: v })} rangeKey="combat" />
         </section>
 
@@ -106,9 +110,7 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
             <span className="form-static">{corporationLevel ?? '—'}</span>
             <span className="form-hint">{t('{label} · 在存档编辑中修改', { label: corporationLabel || t('企业') })}</span>
           </div>
-          <NumField onValidityChange={valid => reportValidity('技能 1', valid)} label="技能 1" value={skills.skill1} onChange={(v) => setSkills({ skill1: v })} rangeKey="skill" />
-          <NumField onValidityChange={valid => reportValidity('技能 2', valid)} label="技能 2" value={skills.skill2} onChange={(v) => setSkills({ skill2: v })} rangeKey="skill" />
-          <NumField onValidityChange={valid => reportValidity('爆裂技能', valid)} label="爆裂技能" value={skills.burst} onChange={(v) => setSkills({ burst: v })} rangeKey="skill" />
+          <SkillFields skills={skills} onChange={setSkills} onValidityChange={reportValidity} />
         </section>
 
         <section className="form-block">
@@ -155,6 +157,7 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
             {isFavoriteSsr ? t('将使用该角色专属的珍藏品图标') : t('将按武器类型显示该角色的收藏品玩偶')}
             {hasSample ? t('（示例档案含收藏品数据）') : ''}
           </p>
+          <CubeEffect resourceId={cube.resourceId} />
         </section>
 
         <section className="form-block form-block-wide">

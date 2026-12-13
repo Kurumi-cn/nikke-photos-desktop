@@ -25,7 +25,7 @@ const ELEMENT_BUTTONS = ELEMENT_ORDER.map((label) => {
 })
 
 export default function EditTableDialog({
-  characters, records, suspendedCharacters = [], selectedCodes, credit, onToggle, onClear, onCreditChange, onClose,
+  characters, records, suspendedCharacters = [], selectedCodes, credit, onToggle, onAdd, onClear, onCreditChange, onClose,
 }) {
   const cnRevision = useCnRosterRevision()
   const [search, setSearch] = useState('')
@@ -73,6 +73,10 @@ export default function EditTableDialog({
       .filter(([, list]) => list.length > 0)
       .map(([label, list]) => ({ label, characters: list }))
   }, [filtered])
+
+  const unselectedCodes = groups.flatMap(group => group.characters
+    .map(character => character.nameCode)
+    .filter(code => !orderMap.has(code)))
 
   // 「查看已选择」：按选择顺序（= 表格行序）单组列出
   const chosen = useMemo(() => selectedCodes.map(findCharacter).filter(item => item && characters.includes(item)), [selectedCodes, characters])
@@ -206,6 +210,18 @@ export default function EditTableDialog({
           })}
 
           <span className="spacer" />
+
+          {!onlySelected && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!unselectedCodes.length}
+              title={t('按显示顺序追加当前结果中未选的角色')}
+              onClick={() => onAdd(unselectedCodes)}
+            >
+              {t('全选当前结果')}
+            </button>
+          )}
 
           <button
             type="button"
