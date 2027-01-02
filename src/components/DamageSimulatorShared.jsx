@@ -39,9 +39,9 @@ export function useDialogFocus(onClose,error) {
   useEffect(()=>{if(error)ref.current?.querySelector('[role="alert"]')?.focus()},[error])
   return ref
 }
-function Field({label,value,onChange,min,max,step=1}) {
+function Field({label,value,onChange,min,max,step=1,disabled}) {
   const id=useId(),invalid=value===''||value==null||!Number.isFinite(Number(value))||Number(value)<min||Number(value)>max||(step===1&&!Number.isInteger(Number(value)))
-  return <label className="damage-field"><span>{label}</span><input name={label} autoComplete="off" type="number" inputMode={step===1?'numeric':'decimal'} value={value ?? ''} min={min} max={max} step={step} aria-invalid={invalid||undefined} aria-describedby={invalid?id:undefined} onChange={e=>onChange(e.target.value===''?'':Number(e.target.value))}/>{invalid&&<small id={id} className="damage-field-error">请填写 {min}～{max}{step===1?' 的整数':''}</small>}</label>
+  return <label className="damage-field"><span>{label}</span><input disabled={disabled} name={label} autoComplete="off" type="number" inputMode={step===1?'numeric':'decimal'} value={value ?? ''} min={min} max={max} step={step} aria-invalid={invalid||undefined} aria-describedby={invalid?id:undefined} onChange={e=>onChange(e.target.value===''?'':Number(e.target.value))}/>{invalid&&<small id={id} className="damage-field-error">请填写 {min}～{max}{step===1?' 的整数':''}</small>}</label>
 }
 function Select({label,value,onChange,children}) {
   return <label className="damage-field"><span>{label}</span><select name={label} autoComplete="off" value={value} onChange={e=>onChange(e.target.value)}>{children}</select></label>
@@ -54,10 +54,10 @@ function MemberEditor({member,onSave,onClose}) {
   const save=()=>{try{buildDamageRequest({name:'角色配置验证',members:[value],battle:defaultBattle()});onSave(value)}catch(e){setError(e.message)}}
   return <div className="damage-modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}><section ref={dialog} className="damage-dialog" role="dialog" aria-modal="true" aria-labelledby="damage-edit-title">
     <header><div><small>角色配置</small><h2 id="damage-edit-title">{memberName(value.code)}</h2></div><button onClick={onClose} aria-label="关闭角色配置"><Icon name="close"/></button></header>
-    <p className="damage-muted">{value.source}。这里的修改只影响模拟，不写入角色档案。</p>
+    <p className="damage-muted">{value.source}。这里的修改只影响模拟，不写入角色档案。{entryFor(value.code)?.preview&&'上游预览仅支持技能 10/10/10。'}</p>
     <div className="damage-fields">
       {[['level','等级',1,1000],['breakthrough','突破',0,3],['core','核心',0,7],['affinity','好感度',1,40]].map(([key,label,min,max])=><Field key={key} label={label} min={min} max={max} value={g[key]} onChange={v=>patch(key,v)}/>)}
-      {['技能一','技能二','爆裂技能'].map((label,i)=><Field key={label} label={label} min={1} max={10} value={g.skills[i]} onChange={v=>patch('skills',g.skills.map((x,j)=>i===j?v:x))}/>)}
+      {['技能一','技能二','爆裂技能'].map((label,i)=><Field key={label} label={label} min={1} max={10} disabled={entryFor(value.code)?.preview} value={g.skills[i]} onChange={v=>patch('skills',g.skills.map((x,j)=>i===j?v:x))}/>)}
       <Select label="魔方" value={g.cubeId} onChange={v=>patch('cubeId',Number(v))}>{catalog.cubes.filter(c=>c.engineName&&!c.limited).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</Select>
       <Field label="魔方等级" min={1} max={15} value={g.cubeLevel} onChange={v=>patch('cubeLevel',v)}/>
       <Select label="收藏品" value={g.collection} onChange={v=>patch('collection',v)}><option value="없음">未装备</option>{['R','SR'].flatMap(r=>Array.from({length:16},(_,i)=><option key={r+i} value={r+i}>{r} · {i}级</option>))}</Select>
@@ -150,6 +150,7 @@ function DamageResults({run,stale,onRecord,records}) {
   const result=run.result, colors=Array.from({length:5},(_,i)=>`var(--lab-series-${i+1})`)
   const series=result.desktop?.cumulative||{}, values=Object.values(series),max=Math.max(1,...values.map(v=>v.at(-1)||0))
   return <div className="damage-results">
+    {run.draft.members.some(m=>entryFor(m.code)?.preview)&&<p className="damage-muted">本次结果包含上游预览角色，尚未经实机验证。</p>}
     <section className="damage-card"><div className="damage-fields"><label className="damage-field"><span>结果图片标题</span><input maxLength={50} value={imageTitle} placeholder={run.draft.name} onChange={event=>setImageTitle(event.target.value)}/></label><label className="damage-checkbox"><input type="checkbox" checked={includeGrowth} onChange={event=>setIncludeGrowth(event.target.checked)}/>图片显示简要养成</label><button onClick={async()=>{try{setImageError('');await exportDamageResultImage(run,{title:imageTitle,includeGrowth})}catch(error){setImageError(error.message)}}}>保存结果图片</button></div>{imageError&&<p role="alert">{imageError}</p>}</section>
     {result.evaluator.commit!==catalog.commit&&<p role="status" className="damage-notice">这是旧版核心 {result.evaluator.commit.slice(0,7)} 的结果，重新计算将使用当前核心。</p>}
     {stale&&<p role="status" className="damage-notice">配置已修改，下方仍是上次运行的结果。请重新计算。</p>}

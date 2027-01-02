@@ -1,6 +1,6 @@
 {
-  "revision": "2026-12-12",
-  "generatedAt": "2026-12-12T05:11:04.592Z",
+  "revision": "2027-01-01",
+  "generatedAt": "2027-01-01T11:54:44.518Z",
   "sources": {
     "roster": "NIKKE Helper character-assets.json",
     "directory": "NIKKE Helper nikke-directory.json",
@@ -9,18 +9,18 @@
     "favoriteItemPool": "NIKKE Workshop characterObjectAssets.json（favorites）",
     "extraCharacters": "scripts/extra-characters.json（本仓库补充，上游未收录的官方角色）",
     "workshopUpdate": "scripts/character-sources/workshop-1.0.17.json（三角色、四皮肤、技能和来源）",
-    "sourceDir": "E:/桌面/NIKKE Helper/NIKKE Helper v1.0/src/renderer/src/data",
-    "workshopObjectsPath": "E:/博哥/NIKKE WORKSHOP 1.0.14/NIKKE-Workshop-1.0.14/src/data/characterObjectAssets.json",
+    "sourceDir": "NIKKE Helper v1.0/src/renderer/src/data",
+    "workshopObjectsPath": "NIKKE-Workshop-1.0.14/src/data/characterObjectAssets.json",
     "sourceGeneratedAt": "2026-09-01"
   },
   "counts": {
-    "characters": 211,
+    "characters": 212,
     "cnAvailable": 143,
     "collectible": 21,
     "collectibleCn": 12,
     "overSpec": 7,
     "chinaExclusive": 2,
-    "artworks": 393
+    "artworks": 394
   },
   "taxonomy": {
     "filters": [
@@ -8141,6 +8141,43 @@
       "use_burst_skill": "Step3",
       "corporation": "ELYSION",
       "weapon_type": "MG",
+      "original_rare": "SSR",
+      "chinaExclusive": false,
+      "cnAvailable": false,
+      "collectible": false,
+      "collectibleCn": false,
+      "favoriteItem": null,
+      "overSpec": false
+    },
+    {
+      "nameCode": "5191",
+      "resourceId": "474",
+      "nameCn": "桃乐丝：女神",
+      "nameEn": "Dorothy: Goddess",
+      "aliases": [
+        "桃樂絲：女神",
+        "桃乐丝·女神",
+        "桃乐丝女神"
+      ],
+      "pinyin": "tlsns",
+      "avatar": "avatars/si_c474_00_s.webp",
+      "artworks": [
+        {
+          "id": "default",
+          "label": "默认",
+          "file": "c474.webp"
+        }
+      ],
+      "skillIcons": {
+        "skill1": "ui-assets/nikke/skill-icons/generic/icn_skill_atkup_01.png",
+        "skill2": "ui-assets/nikke/skill-icons/generic/icn_skill_heal_01.png",
+        "burst": "ui-assets/nikke/skill-icons/burst/c474.webp"
+      },
+      "class": "Supporter",
+      "element": "Water",
+      "use_burst_skill": "Step2",
+      "corporation": "PILGRIM",
+      "weapon_type": "SMG",
       "original_rare": "SSR",
       "chinaExclusive": false,
       "cnAvailable": false,

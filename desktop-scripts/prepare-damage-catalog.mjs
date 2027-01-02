@@ -15,10 +15,15 @@ for (const [name, item] of Object.entries(raw)) {
   if (byId.has(id)) throw Error('上游资源编号重复：' + id)
   byId.set(id, name)
 }
+// 预览资料尚无资源编号，只接入已核对的角色，正式图鉴优先。
+const previewSkills = read('scraper/preview_skills.json')
 const characters = roster.map(c => {
-  const name = byId.get(String(c.resourceId)), data = parsed[name]
-  const supported = Boolean(name && data && Array.isArray(skills[name]) && !data.preview)
-  return { code:c.nameCode, resourceId:c.resourceId, name:c.nameCn, engineName:supported ? name : null,
+  const official = byId.get(String(c.resourceId))
+  const name = official || (c.nameCode === '5191' && c.resourceId === '474' ? '도로시 : 갓데스' : null)
+  const data = parsed[name]
+  const preview = !official && data?.preview === true && Boolean(previewSkills[name])
+  const supported = Boolean((official ? data && !data.preview : preview) && Array.isArray(skills[name]) && skills[name].length)
+  return { code:c.nameCode, resourceId:c.resourceId, name:preview ? c.nameCn+'（预览）' : c.nameCn, ...(preview && {preview:true}), engineName:supported ? name : null,
     burst:data?.burst_stage || '', weapon:c.weapon_type, element:data?.element_code || '',
     favorite:Boolean(data?.favorite_slots?.length), supported, reason:supported ? '' : '此固定版本上游尚未正式支持该角色' }
 })
@@ -36,7 +41,7 @@ function hashTree(folder) {
   }
 }
 hashTree(base)
-const catalog = { repo:'Jgaram/nikke-calc', commit:'0b36225a8d647e70c2191b176e46c555d1810302', date:'2026-12-11', schemaVersion:2, characters, cubes:cubeEntries }
+const catalog = { repo:'Jgaram/nikke-calc', commit:'bb6631eb2bd67bfe6ddf11b62770ab418a2f884a', date:'2026-12-30', schemaVersion:2, characters, cubes:cubeEntries }
 fs.writeFileSync(path.join(root, 'src/data/damageCatalog.json'), JSON.stringify(catalog, null, 2)+'\n')
 const hashFile=path.join(root,'tools/damage-simulator/vendor-hashes.json')
 if(fs.existsSync(hashFile)) {

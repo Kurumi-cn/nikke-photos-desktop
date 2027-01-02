@@ -44,6 +44,11 @@ export default function App() {
   const location = useLocation()
   // 从战力模拟补录时保留当前编队的临时调整、展开状态和工具内滚动位置。
   const editingPower = location.pathname === '/data' && location.state?.from === 'combat-power'
+  const editingStats = location.pathname === '/data' && location.state?.from === 'stats'
+  const statsPage = <>
+    <div hidden={editingStats}><StatsPage /></div>
+    {editingStats && <DataEntryPage />}
+  </>
   const toolsPage = <>
     <div hidden={editingPower}><NikkeToolsPage /></div>
     {editingPower && <DataEntryPage />}
@@ -52,7 +57,12 @@ export default function App() {
   const [showUpdate, setShowUpdate] = useState(() => shouldShowUpdateNotice())
   /** 拖放进来的文件识别结果；非空时按 kind 弹对应的确认框 */
   const [dropped, setDropped] = useState(null)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   // 语言：与首屏内联脚本对齐一次；切换时整棵树重渲染（文案在渲染期取 t()，不另存状态）
   const [, refreshLocale] = useReducer((count) => count + 1, 0)
@@ -62,21 +72,20 @@ export default function App() {
   }, [])
 
   const handleSniffed = useCallback((sniffed) => {
-    setNotice('')
+    setNotice(null)
     setDropped(sniffed)
-    // 导入会新建/切换当前存档，属于存档级操作。别的页面的状态是挂载时读一次的，
-    // 就地导入会让它们停留在旧存档（数据录入页尤其危险），所以统一带到存档管理页完成。
-    if (location.pathname !== IMPORT_LANDING_PATH) navigate(IMPORT_LANDING_PATH)
-  }, [location.pathname, navigate])
+  }, [])
 
   const handleDropError = useCallback((message) => {
     setDropped(null)
-    setNotice(message)
+    // 每次投放单独计时，即使连续两次提示文字相同。
+    setNotice({ message })
   }, [])
 
   const finishProfileImport = (result, label) => {
     setDropped(null)
-    setNotice(`已导入 ${result.imported} 个角色记录到${label}`)
+    navigate(IMPORT_LANDING_PATH)
+    setNotice({ message: `已导入 ${result.imported} 个角色记录到${label}` })
   }
 
   return (
@@ -86,7 +95,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<CharacterListPage />} />
         <Route path="/character/:code" element={<CharacterPage />} />
-        <Route path="/data" element={editingPower ? toolsPage : <DataEntryPage />} />
+        <Route path="/data" element={editingPower ? toolsPage : editingStats ? statsPage : <DataEntryPage />} />
         <Route path="/custom-nikke/new" element={<CustomNikkePage />} />
         <Route path="/my-nikke" element={<MyNikkePage />} />
         <Route path="/my" element={<MyPage />} />
@@ -95,7 +104,7 @@ export default function App() {
         <Route path="/backups" element={<Suspense fallback={<main className="page">正在加载备份中心…</main>}><BackupPage /></Suspense>} />
         <Route path="/schemes" element={<SchemesPage />} />
         <Route path="/bot-share" element={<BotSharePage />} />
-        <Route path="/stats" element={<StatsPage />} />
+        <Route path="/stats" element={statsPage} />
         <Route path="/tools" element={toolsPage} />
         <Route path="/recruitment" element={<Suspense fallback={<main className="page">正在加载招募模拟…</main>}><RecruitmentPage /></Suspense>} />
         <Route path="/automation-lab" element={<Navigate to="/equipment-collection" replace />} />
@@ -113,6 +122,7 @@ export default function App() {
         // 拖放场景：把已解析好的结果直接传进去，弹窗一开就是确认态，不用再拖一次
         <AccountImportDialog
           initial={dropped.result}
+          onImported={() => navigate(IMPORT_LANDING_PATH)}
           onProfileParsed={(parsed) => setDropped({ kind: IMPORT_KIND.profile, parsed })}
           onClose={() => setDropped(null)}
         />
@@ -128,8 +138,8 @@ export default function App() {
 
       {notice ? (
         <div className="drop-toast" role="status">
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice('')} aria-label={t('关闭')}>×</button>
+          <span>{notice.message}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label={t('关闭')}>×</button>
         </div>
       ) : null}
 

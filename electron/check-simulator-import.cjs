@@ -8,7 +8,8 @@ module.exports=async({window:win,frame:outer,cacheRoot,complete,invalid})=>{
  const js=s=>sim.executeJavaScript(s),radio=async value=>{await js(`document.querySelector('.sim-controls input[value="${value}"]').click()`);await delay(60)};
  const profileBefore=await host('JSON.stringify({...localStorage})');
  const calcBefore=await outer.executeJavaScript('JSON.stringify({...localStorage})');
- assert.deepEqual(await js("[...document.querySelector('#simulator-rule').options].map(o=>o.textContent)"),['国服版 · 旧规则','国际服版 · 新规则']);
+ assert.equal(await js("!!document.querySelector('#simulator-rule')"),false)
+ assert.match(await js("document.querySelector('.rule-settings').textContent"),/国服与国际服.*新规则/)
  assert.equal(await js("!!document.querySelector('footer')"),false);report.ruleLabelsAndRemovedFooter=true;
  assert.equal(await js("document.querySelector('.sim-controls input[value=single]').checked && document.querySelector('.sim-controls input[value=custom]').checked"),true);report.defaultSingleCustom=true;
  await radio('random');assert.equal(await js("!!document.querySelector('#simulator-select-equipment')"),false);
@@ -77,11 +78,13 @@ module.exports=async({window:win,frame:outer,cacheRoot,complete,invalid})=>{
  report.fourGearArtAndSelection=true;
  await parent("document.querySelector('#panel-equipment-simulator iframe').style.width='390px'");await delay(100);assert.equal(await js('document.documentElement.scrollWidth>innerWidth'),false);report.longRuleNoOverflow=true;
  await parent("document.querySelector('#panel-equipment-simulator iframe').style.width='100%'");
- await open();await pick();await js("const r=document.querySelector('#simulator-rule');r.value='global';r.dispatchEvent(new Event('change',{bubbles:true}))");
- await until(()=>host("!document.querySelector('.reroll-import-dialog')"),'rule cancels picker');report.ruleRemountCancelsImport=true;
- assert.equal(await host('JSON.stringify({...localStorage})'),profileBefore);assert.equal(await outer.executeJavaScript('JSON.stringify({...localStorage})'),calcBefore);report.externalDataUnchanged=true;
+ await open();await pick()
+ await parent("document.querySelector('#tab-equipment-reroll').click()")
+ await until(()=>host("!document.querySelector('.reroll-import-dialog')"),'tab switch cancels picker')
+ await ready();assert.deepEqual(await board(),four);report.toolSwitchCancelsImport=true;
+ await require('./check-tool-storage.cjs')(web,profileBefore,'equipment-reroll');assert.equal(await outer.executeJavaScript('JSON.stringify({...localStorage})'),calcBefore);report.externalDataUnchanged=true;
  report.noStorageBridge=await js("typeof window.nikkeDesktop==='undefined'");assert.equal(report.noStorageBridge,true);
- await parent("document.querySelector('#tab-equipment-reroll').click()");return report;
+ return report;
 };
 
 

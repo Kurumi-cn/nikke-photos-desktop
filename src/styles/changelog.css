@@ -74,3 +74,20 @@
 .cl-items > li + li { margin-top:7px; }
 .cl-section { margin: 12px 0 5px; font-size: 14px; }
 .cl-details { margin:3px 0 0; padding-left:20px; list-style:disc; }
+
+.dlg.update-notice {
+  width: min(720px, 100vw - 32px);
+  max-height: min(88dvh, 100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+}
+.update-notice .dlg-head, .update-notice .dlg-foot { flex: none; padding: 14px 24px; }
+.update-notice .dlg-head h2 { font-size: 22px; }
+.update-notice .dlg-x { width: 36px; height: 36px; font-size: 24px; }
+.update-notice .dlg-body-scroll { min-height: 0; max-height: none; overflow: auto; padding: 18px 24px; }
+.update-notice .cl-range { font-size: 17px; font-weight: 650; color: var(--primary-strong); }
+.update-notice .cl-section { font-size: 19px; }
+.update-notice .cl-items { font-size: var(--ui-name); }
+.update-notice .cl-date, .update-notice .cl-mute { font-size: var(--ui-body); }
+.update-notice .cl-mute input { width: 18px; height: 18px; }
+.update-notice .btn { min-height: 40px; min-width: 104px; font-size: var(--ui-body); }

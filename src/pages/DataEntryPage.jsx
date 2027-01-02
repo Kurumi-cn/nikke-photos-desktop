@@ -5,7 +5,9 @@ import { isCnCharacter } from '../lib/cnRoster.js'
 import CharacterForm from '../components/CharacterForm.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import SchemeDialog from '../components/SchemeDialog.jsx'
+import ScrollingName from '../components/ScrollingName.jsx'
 import { CHARACTERS, applyFilters, assetUrl, displayName, findCharacter, labelFor } from '../lib/roster.js'
+import { hasTrainingRecord } from '../lib/statsModel.js'
 import { applyScheme, changeText } from '../lib/schemes.js'
 import {
   fullyRecordedCodes,
@@ -21,10 +23,13 @@ import {
   setSynchroLevel,
   syncSkillsToFullyRecorded,
 } from '../lib/profileStore.js'
+import { FUNCTION_LABELS } from '../data/affixTiers.js'
 import { QueueLink } from '../components/RoleSummary.jsx'
 import { getTestProfile } from '../data/testProfiles.js'
 import { t } from '../lib/i18n.js'
 
+// 写入失败时只在本次会话保留草稿，按档案与角色分隔。
+const failedDrafts = new Map()
 const pad = (value) => String(value).padStart(2, '0')
 const formatTime = (iso) => {
   if (!iso) return ''
@@ -40,10 +45,11 @@ export default function DataEntryPage() {
   const location = useLocation()
   const selectedCode = searchParams.get('code') || ''
   const fromPower = location.state?.from === 'combat-power'
-  const single = fromPower || location.state?.from === 'character'
+  const fromStats = location.state?.from === 'stats'
+  const single = fromPower || fromStats || location.state?.from === 'character'
   const goBack = () => {
     if (location.key !== 'default') navigate(-1)
-    else navigate(fromPower ? '/tools' : '/')
+    else navigate(fromPower ? '/tools' : fromStats ? '/stats' : '/')
   }
   const character = selectedCode ? findCharacter(selectedCode) : null
   const sample = useMemo(() => getTestProfile(selectedCode), [selectedCode])
@@ -67,35 +73,60 @@ export default function DataEntryPage() {
   const researchLevels = researchLevelsFor(character, research)
   const [syncToast, setSyncToast] = useState('')
   const [syncSkills, setSyncSkills] = useState(null)
+  const [sampleOpen, setSampleOpen] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const profileId = getCurrentProfileId()
+  const draftKey = profileId + '/' + selectedCode
+  const [pendingClear, setPendingClear] = useState(null)
   const [schemeOpen, setSchemeOpen] = useState(false)
   const [pendingApply, setPendingApply] = useState(null)
-  const lastToastRef = useRef(0)
+  const levelTimer = useRef(0)
   const toastTimerRef = useRef(0)
 
-  // 切换角色：装入本机档案（无则用示例档案）
+  useEffect(() => () => {
+    window.clearTimeout(levelTimer.current)
+    window.clearTimeout(toastTimerRef.current)
+  }, [])
+
+  // 未写入的示例只允许通过确认框主动应用。
   useEffect(() => {
     if (!selectedCode) return
     const stored = loadRecord(selectedCode)
-    setRecord(stored ?? getTestProfile(selectedCode) ?? {})
+    const draft = failedDrafts.get(draftKey)
+    const resume = draft && draft.original === JSON.stringify(stored)
+    setRecord(resume ? draft.record : stored ?? {})
+    setSampleOpen(false)
+    setPendingClear(null)
+    setPendingApply(null)
+    setSyncSkills(null)
+    setSchemeOpen(false)
     setRecordOwner(selectedCode)
-    setHasStored(Boolean(stored))
+    setHasStored(hasTrainingRecord(stored))
     setSavedAt(stored?.updatedAt ?? null)
     setDirty(false)
-    setSaveError('')
+    setSaveError(resume ? draft.error : '')
     setFieldsValid(true)
-  }, [selectedCode])
+  }, [selectedCode, draftKey])
 
   // 变更即落库（无防抖）：录入页没有拖动类高频操作，避免防抖窗口内切换角色丢失最后一次编辑
   useEffect(() => {
     if (!dirty || !selectedCode || recordOwner !== selectedCode) return
-    try { const saved = saveRecord(selectedCode, record)
-    setSavedAt(saved.updatedAt)
-    setHasStored(true)
+    const original = JSON.stringify(loadRecord(selectedCode))
+    try {
+      const saved = saveRecord(selectedCode, record)
+      failedDrafts.delete(draftKey)
+      setSavedAt(saved.updatedAt)
+      setHasStored(true)
+      setRecorded(new Set(recordedCodes()))
+      setSaveError('')
+    } catch (error) {
+      const reason = error.name === 'QuotaExceededError' ? '本机存储空间不足' :
+        error.name === 'SecurityError' ? '没有本机存储权限' : error.message
+      failedDrafts.set(draftKey, { record, original, error: reason })
+      setSaveError(reason)
+    }
     setDirty(false)
-    setRecorded(new Set(recordedCodes()))
-    setSaveError('')
-    } catch (error) { setSaveError(`尚未保存：${error.message}`) }
-  }, [dirty, selectedCode, record, recordOwner])
+  }, [dirty, selectedCode, record, recordOwner, draftKey])
 
   const pool = useMemo(() => CHARACTERS.filter(item =>
     (!cnOnly || isCnCharacter(item)) && (!favoritesOnly || favorites.has(item.nameCode))
@@ -104,12 +135,25 @@ export default function DataEntryPage() {
 
   const dataState = !fieldsValid ? '存在无效输入，请修正红框字段' : saveError ? '存在未保存的修改' : hasStored
     ? (savedAt ? `${t('已保存到本机')} · ${formatTime(savedAt)}` : t('已保存到本机'))
-    : sample ? t('示例数据，未保存到本机') : t('暂无录入数据')
+    : t('暂无录入数据')
 
   const handleClearStored = () => {
+    if (pendingClear.code !== selectedCode || pendingClear.profile !== getCurrentProfileId()) {
+      setPendingClear(null)
+      showToast('角色或档案已切换，已取消清空')
+      return
+    }
+    try {
+      removeRecord(selectedCode)
+    } catch (error) {
+      setPendingClear({ ...pendingClear, error: error.message })
+      return
+    }
+    setPendingClear(null)
     setFormRevision(value => value + 1)
-    removeRecord(selectedCode)
-    setRecord(sample ?? {})
+    setFieldsValid(true)
+    failedDrafts.delete(draftKey)
+    setRecord({})
     setHasStored(false)
     setSavedAt(null)
     setDirty(false)
@@ -118,6 +162,7 @@ export default function DataEntryPage() {
   }
 
   const handleRestoreSample = () => {
+    setSampleOpen(false)
     setFormRevision(value => value + 1)
     setRecord(sample ?? {})
     setDirty(true)
@@ -129,26 +174,35 @@ export default function DataEntryPage() {
     toastTimerRef.current = window.setTimeout(() => setSyncToast(''), 2200)
   }
 
-  // 同步器等级为存档级全局唯一值：改动即静默同步全体；提示内置 3 秒 CD，避免连续输入时刷屏
-  const handleSynchroLevel = (next) => {
-    if (!Number.isFinite(next) || next < 1 || next > 2000) return
-    const applied = setSynchroLevel(next)
-    setSynchroLevelState(applied)
-    const stamp = Date.now()
-    if (stamp - lastToastRef.current < 3000) return
-    lastToastRef.current = stamp
-    showToast(t('已同步全体妮姬等级为 {level}', { level: applied }))
+  // 等级立即持久化，合并连续键入产生的提示，只显示最后一个成功写入的值。
+  const handleSynchroLevel = next => {
+    window.clearTimeout(levelTimer.current)
+    setSyncToast('')
+    try {
+      const applied = setSynchroLevel(next)
+      setSynchroLevelState(applied)
+      setSyncError('')
+      levelTimer.current = window.setTimeout(() => {
+        showToast(t('已同步全体妮姬等级为 {level}', { level: applied }))
+      }, 450)
+    } catch (error) {
+      setSyncError('同步器未保存，请重新输入。' + error.message)
+    }
   }
 
   // 技能同步：只作用于「已完善」角色，先弹二次确认
   const openSyncSkills = (skills) => {
-    setSyncSkills({ values: skills, count: fullyRecordedCodes(getCurrentProfileId()).length })
+    const codes = fullyRecordedCodes(profileId)
+    if (!codes.length) return showToast('没有装备词条已完善的角色，未同步。')
+    setSyncSkills({ values: skills, codes })
   }
 
   const confirmSyncSkills = () => {
-    const applied = syncSkillsToFullyRecorded(syncSkills.values)
-    setSyncSkills(null)
-    showToast(t('已同步 {count} 名妮姬的技能等级', { count: applied }))
+    try {
+      const applied = syncSkillsToFullyRecorded(syncSkills.values)
+      setSyncSkills(null)
+      showToast(t('已同步 {count} 名妮姬的技能等级', { count: applied }))
+    } catch (error) { setSyncSkills({ ...syncSkills, error: error.message }) }
   }
 
   // 方案应用：只填/覆盖方案里指定了的项（强制替换才会覆盖），装备词条不受影响
@@ -186,7 +240,7 @@ export default function DataEntryPage() {
             <path d="M12.5 8h-9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             <path d="M7 4 3 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          {fromPower ? '返回战力模拟' : t('返回')}
+          {fromPower ? '返回战力模拟' : fromStats ? '返回统计' : t('返回')}
         </button>
       ) : null}
       <div className="page-head">
@@ -208,7 +262,8 @@ export default function DataEntryPage() {
             <input
               type="text"
               value={search}
-              placeholder={t('搜索：中文 / 英文 / 资源号 / 拼音首字母')}
+              aria-label={t('搜索角色')}
+              placeholder={t('中英文名、资源号、拼音首字母')}
               onChange={(event) => setSearch(event.target.value)}
             />
             {search ? (
@@ -237,7 +292,7 @@ export default function DataEntryPage() {
                   {item.avatar
                     ? <img src={assetUrl(item.avatar)} alt="" loading="lazy" decoding="async" />
                     : <span className="data-avatar-ph" />}
-                  <span className="data-name">{displayName(item)}</span>
+                  <ScrollingName className="data-name" name={displayName(item)} />
                   {recorded.has(String(item.nameCode)) ? <i className="data-done" title={t('已录入')} /> : null}
                 </button>
               )
@@ -263,7 +318,10 @@ export default function DataEntryPage() {
                   <Link className="btn" to={`/character/${character.nameCode}`}>{t('查看角色详情')}</Link>
                 </div>
               </div>
-              {saveError && <p className="dlg-error" role="alert">{saveError}。请修正装备词条后继续；磁盘中的记录未被覆盖。</p>}
+              {syncError && <p role="alert" className="dlg-error">{syncError}</p>}
+              {saveError && <div className="dlg-error" role="alert">未保存：{saveError}。草稿暂存于本次会话，关闭或重载前请重试。
+                <button className="btn btn-sm" onClick={() => setDirty(true)}>重试保存</button>
+              </div>}
               {recordOwner === selectedCode && <CharacterForm
                 key={`${getCurrentProfileId()}/${selectedCode}/${formRevision}`}
                 onValidityChange={setFieldsValid}
@@ -284,10 +342,10 @@ export default function DataEntryPage() {
                 favoriteCharacter={Boolean(character.favoriteItem)}
                 hasStored={hasStored}
                 hasSample={Boolean(sample)}
-                onClearStored={handleClearStored}
-                onRestoreSample={handleRestoreSample}
+                onClearStored={() => setPendingClear({ code: selectedCode, name: displayName(character), profile: getCurrentProfileId() })}
+                onRestoreSample={() => setSampleOpen(true)}
               />}
-              {fromPower && <button type="button" className="btn btn-primary" onClick={goBack}>返回战力模拟</button>}
+              {(fromPower || fromStats) && <button type="button" className="btn btn-primary" onClick={goBack}>{fromStats ? '返回统计' : '返回战力模拟'}</button>}
             </>
           ) : (
             <div className="empty">
@@ -298,6 +356,23 @@ export default function DataEntryPage() {
         </section>
       </div>
 
+      {sample && sampleOpen && <ConfirmDialog title={'示例预览 · ' + displayName(character)}
+        message={<>
+          <p>战斗力 {sample.combat}　好感 {sample.affection}　技能 {Object.values(sample.skills).join(' / ')}</p>
+          {sample.equipments.map((slot, i) => <p key={i}>{['头部','胸甲','手部','腿部'][i]}　{slot.filter(Boolean).map(line => FUNCTION_LABELS[line.functionType] + ' ' + line.value + '%').join('、')}</p>)}
+          <p>套用将覆盖该角色的养成数据和装备并立即保存。仅查看请点取消。</p>
+        </>}
+        danger confirmText="确认套用示例" onClose={() => setSampleOpen(false)} onConfirm={handleRestoreSample}/>}
+      {pendingClear && <ConfirmDialog
+        title="清空该角色数据"
+        message={<>
+          <p className="dlg-text">确定清空当前档案中「<b>{pendingClear.name}</b>」的养成数据和装备词条吗？此操作无法撤销。</p>
+          <p className="dlg-text">其他角色、收藏、同步器和研究等级不受影响。</p>
+          {pendingClear.error && <p className="dlg-error" role="alert">清空失败：{pendingClear.error}</p>}
+        </>}
+        danger confirmText="确认清空" onConfirm={handleClearStored} onClose={() => setPendingClear(null)}
+      />}
+
       {syncSkills ? (
         <ConfirmDialog
           title={t('同步技能等级')}
@@ -305,9 +380,11 @@ export default function DataEntryPage() {
             <>
               <p className="dlg-text">
                 {t('将把技能')} <b>{syncSkills.values.skill1} / {syncSkills.values.skill2} / {syncSkills.values.burst}</b>
-                {t('（技能 1 / 技能 2 / 爆裂技能）同步至已完善的')} <b>{syncSkills.count}</b> {t('名妮姬。')}
+                {t('（技能 1 / 技能 2 / 爆裂技能）同步至已完善的')} <b>{syncSkills.codes.length}</b> {t('名妮姬。')}
               </p>
+              <details><summary>查看受影响的角色</summary>{syncSkills.codes.map(code => displayName(findCharacter(code)) || code).join('、')}</details>
               <p className="dlg-text">{t('这些角色原有的技能等级会被覆盖。')}</p>
+              {syncSkills.error && <p role="alert">{syncSkills.error}</p>}
             </>
           )}
           confirmText={t('同步')}

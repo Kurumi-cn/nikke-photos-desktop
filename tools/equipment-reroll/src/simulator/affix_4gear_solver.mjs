@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2024 zbxzbx98. ESM export adapter only. See ../../vendor/zbx/LICENSE.
+// Copyright (c) 2024 zbxzbx98. See ../../vendor/zbx/074d22e/LICENSE. Generated from 074d22e79ec28a129e9d28d92d662c0788892a0e
+import { solve, forecast, EFFECT } from '../zbx/affix_solver.mjs'
+import { allocate } from '../zbx/affix_allocation.mjs'
 'use strict';
 
 /**
- * 4件装备、角色总属性目标的随机洗词条最优策略求解器。
+ * 4 件装备的角色洗练策略求解器。
  *
- * 这是“精确有限状态 MDP”版本：
+ * 单词条走动态规划，多目标和合并目标采用有限个后续方案估算。旧版全局 MDP 仅供离线对照。
  * - 每件装备洗练独立；
- * - 角色终止条件由4件装备目标词条阶数总和决定；
+ * - 角色终止条件同时检查总阶数与不同装备的覆盖件数；
  * - 全石头：最小化期望石头；
  * - 允许秘钥：按字典序最小化 (期望石头, 期望秘钥)；
  * - 已有 1 锁按“永久石头锁”处理；
@@ -99,8 +101,7 @@ function solveCharacter(currentStr, targetStr, options = {}) {
 
   /**
    * 是否启用“更精确策略计算”（改进分配候选对比）。
-   * 默认开启；关闭后使用原始快速启发式分配（更快，但在已有高阶词条时
-   * 分配可能不是最优，甚至比空装备更贵）。
+   * 默认开启。关闭后缩小分配候选数和后续状态求解预算。
    */
   const usePrecise = options.usePrecise !== false;
 
@@ -122,20 +123,28 @@ function solveCharacter(currentStr, targetStr, options = {}) {
     /**
      * 支持合并目标（同一行多选）：
      *   uy13          单个词条
-     *   bsbj22        暴击伤害 或 暴击率，角色总阶数 >= 22
+     *   bsbj22@3      暴击伤害与暴击率之和 >= 22，至少覆盖三件
      */
-    const mm = tok.match(/^((?:uy|gj|bs|fy|xl|xs|bj|mz|dr)+)(\d+)$/);
+    const mm = tok.match(/^((?:uy|gj|bs|fy|xl|xs|bj|mz|dr)+)(\d+)(?:@([1-4]))?$/);
     if (!mm) throw new Error('非法目标词条: ' + tok);
 
     const names = mm[1].match(/uy|gj|bs|fy|xl|xs|bj|mz|dr/g);
-    const req = Number(mm[2]);
+    const tier = Number(mm[2]);
+    // gj4@4 表示总阶数至少 4，且在四件不同装备上各有贡献。
+    const minGears = Number(mm[3] ?? options.minGears?.[targets.length] ?? 1);
+    if (!Number.isInteger(minGears) || minGears < 1 || minGears > 4) {
+      throw new Error('覆盖件数必须为 1..4');
+    }
 
-    if (!Number.isInteger(req) || req < 1 || req > 60) {
+    if (!Number.isInteger(tier) || tier < 1 || tier > 60) {
       throw new Error(`目标 ${names.join('')} 的角色总阶数必须为 1..60`);
     }
 
+    // 兼容旧存档中阶数低于覆盖件数的目标。
+    const req = Math.max(tier, minGears);
+
     // 所有词条不允许重复（含合并目标内部的成员）
-    const dup = names.find(n => seenEffect.has(n));
+    const dup = names.find((n, i) => seenEffect.has(n) || names.indexOf(n) !== i);
     if (dup !== undefined) throw new Error('目标词条重复: ' + dup);
     for (const n of names) seenEffect.add(n);
 
@@ -147,7 +156,7 @@ function solveCharacter(currentStr, targetStr, options = {}) {
       // 展示名/子目标代号：成员代号直接拼接（如 bsbj）
       name: names.join(''),
       names,
-      req,
+      req, minGears,
       eidx: EFFECT_INDEX.get(names[0]),
       weight,
       // 成员按权重类别计数（抽词条时按成员逐个进入词条池）
@@ -159,10 +168,10 @@ function solveCharacter(currentStr, targetStr, options = {}) {
   }
 
   // 最大可行性快速检查：每个效果每件装备最多出现一次，每件装备3栏，总共12栏。
-  const minRequiredSlots = targets.reduce((s, t) => s + Math.ceil(t.req / 15), 0);
+  const minRequiredSlots = targets.reduce((s, t) => s + Math.max(t.minGears, Math.ceil(t.req / 15)), 0);
   if (minRequiredSlots > 12) {
     throw new Error(
-      `目标不可能完成：按15阶计算至少需要 ${minRequiredSlots} 个目标词条栏位，但4件装备总共只有12栏。`
+      `目标不可能完成：结合覆盖件数和阶数至少需要 ${minRequiredSlots} 个目标词条栏位，但4件装备总共只有12栏。`
     );
   }
 
@@ -392,6 +401,9 @@ function solveCharacter(currentStr, targetStr, options = {}) {
     const totals = contributionTotals(ids);
     for (let j = 0; j < m; j++) {
       if (totals[j] < targets[j].req) return false;
+      const coverage = ids.filter(id => localStates[id].slots.some(code =>
+        isTargetCode(code) && decodeTargetCode(code).j === j)).length;
+      if (coverage < targets[j].minGears) return false;
     }
     return true;
   }
@@ -426,33 +438,33 @@ function solveCharacter(currentStr, targetStr, options = {}) {
   }
 
   /* ========================================================
-   * 6. 分装备近似分解求解（默认路径）
-   *
-   * 精确全局 MDP 的状态空间 = 4件装备局部状态的组合（数量级
-   * C(L+3,4)），即使最小目标也会超过 maxGlobalStates。因此
-   * 默认改为“分解式”近似：
-   *
-   *   1) 把每个目标的总需求分配到4件装备：每件装备最多承担
-   *      3 个不同目标词条，单目标单件最多 15 阶；优先摊薄，
-   *      使各装备单栏需求尽量低（高需求档位概率只有1%）。
-   *   2) 对每件装备用“单装备精确求解器”求其子目标的最优策略；
-   *   3) 总期望消耗 = 各装备期望之和（洗练互不影响，可任意交错）；
-   *   4) 下一步操作取“剩余需求最大”装备的子策略首步。
-   *
-   * 该策略是可行策略，其期望成本是全局最优的上界，通常非常接近。
-   * 需要单装备求解器：优先用 options.solve，否则在 Node/CommonJS
-   * 环境下自动 require('./affix_solver.js')。
+   * 6. 角色策略
+   * 单目标直接在四件的阶数状态上求解。多目标与合并目标先构造候选，
+   * 再由分配器比较可行方案，并把换件和调整后续目标作为单件求解的
+   * 停止条件。可选的旧版全局图仅适用于没有合并和覆盖约束的旧规则。
    * ======================================================== */
+
+  if (m === 1 && targets[0].names.length === 1) {
+    const gears = originalStartLocalIds.map(id => localStates[id]);
+    const initial = gears.map(({ slots }, g) => {
+      if (slots.every(x => !x)) return EMPTY;
+      const c = slots.find(isTargetCode);
+      // 覆盖件数可能仍不够。已超过目标的实际阶数仍需用于排除原阶。
+      if (!c) return 0;
+      const token = gearTexts[g].split(',').find(x => x.trim().slice(1,3) === targets[0].name);
+      return Number(token.trim().slice(3));
+    });
+    return solveAdaptive(initial, gears.map(g => g.lock), targets[0], options);
+  }
 
   function getSingleSolver() {
     if (typeof options.solve === 'function') return options.solve;
-    throw new Error('缺少单装备求解器：请通过 options.solve 传入 affix_solver 的 solve 函数。');
+    return solve;
   }
 
   function solveCharacterDecomposed() {
     const solveGear = getSingleSolver();
     const n = originalStartLocalIds.length;
-    const digitsOpt = options.digits ?? 6;
 
     // 每件装备当前对各目标的贡献（同一目标多槽位时累加）
     const cur = originalStartLocalIds.map(localId => {
@@ -472,26 +484,7 @@ function solveCharacter(currentStr, targetStr, options = {}) {
     }
     const deficit = targets.map((t, j) => Math.max(0, t.req - curSum[j]));
 
-    const d0result = {
-      cost: '0/0-0',
-      action: 'd0',
-      text: '0/0-0|d0',
-      stoneOnlyAction: 'd0',
-      // 已达标时每件装备都无需操作（与正常返回结构保持一致）
-      gearActions: originalStartLocalIds.map((_, g) => ({
-        gear: g + 1,
-        subTargets: '',
-        cost: '0/0-0',
-        keyTokens: ['d0'],
-        stoneTokens: ['d0'],
-      })),
-      expected: { stoneOnly: 0, withKeysStone: 0, withKeysKeys: 0 },
-      approx: true,
-      graph: { mode: 'decomposed', gears: n, perGearSolves: 0 },
-    };
-    if (deficit.every(d => d <= 0)) return d0result;
-
-    // ==================== 候选分配（改进版） ====================
+// ==================== 候选分配（改进版） ====================
 
     // 每件装备已有目标词条的“真实阶数”（不受角色目标需求 cap 影响）：
     // 局部状态编码会把贡献截断到 min(15, 需求)，但装备上实际挂着的是真实阶数，
@@ -898,193 +891,44 @@ function solveCharacter(currentStr, targetStr, options = {}) {
     // 释放超额保留（已有贡献超出需求的部分不再强制保留）
     trimExcessSub(sub);
 
-    // 5) 候选评估：宽松精度快速排序，胜者再用精确精度求解用于展示
-    const gearCostCache = new Map();
-    const LOOSE_EPS = 1e-3;
-
-    // 求解单件装备子目标；已满足/无子目标时直接 0 成本（不调用求解器）
-    function evalGear(g, subArr, eps) {
-      const subs = [];
-      let work = 0;
-      for (let j = 0; j < m; j++) {
-        if (subArr[g][j] > 0) subs.push(targets[j].name + subArr[g][j]);
-        work += Math.max(0, subArr[g][j] - cur[g][j]);
-      }
-      if (subs.length === 0 || work === 0) {
-        return {
-          cost: '0/0-0',
-          action: 'd0',
-          stoneOnlyAction: 'd0',
-          preUnlock: [],
-          stoneOnlyPreUnlock: [],
-          expected: { stoneOnly: 0, withKeysStone: 0, withKeysKeys: 0 },
-        };
-      }
-      const key = (eps < 1e-6 ? 'L' : 'P') + g + '|' + subs.join(',');
-      if (gearCostCache.has(key)) return gearCostCache.get(key);
-      // 仅精确求解阶段上报装备进度（宽松评估阶段不打扰用户）
-      if (progress && eps < 1e-6) progress({ phase: 'gear', gear: g + 1, total: n });
-      const r = solveGear(gearTexts[g], subs.join(','), {
-        epsilon: eps,
-        maxIterations: options.maxIterations ?? 10000,
-        digits: eps < 1e-6 ? 4 : digitsOpt,
-        // 秘钥使用概率阈值透传给单装备求解器
-        p: options.p ?? 0.1,
-        // 洗练规则版本透传（'cn' 国服版 / 'global' 国际服版）
-        ruleVersion: options.ruleVersion === 'global' ? 'global' : 'cn',
-        // 角色版分解会调用很多次单装备求解：不细分阶数档位以控制耗时
-        // （国际服版“结果完全相同才重抽数值”的阶数排除仍按条件分布平均生效）
-        bandTier: false,
-      });
-      gearCostCache.set(key, r);
-      return r;
+    // 同组的多条贡献可能超过 15。一个子目标此时实际需占两栏或三栏。
+    // 若某件超预算，按容量下界重新分配，保证每个子问题可行。
+    function feasible(rows) {
+      return rows.every(row => row.reduce((n,x) => n + Math.ceil(x/15), 0) <= 3)
+        && targets.every((t,j) => rows.reduce((n,row) => n + row[j], 0) >= t.req);
     }
-
-    function stoneOf(r) {
-      const mm = String(r.cost || '').match(/^([\d.]+)\/([\d.]+)-([\d.]+)$/);
-      return mm ? parseFloat(mm[1]) : 0;
+    const candidates = [sub, improvedSub].filter(rows => rows && feasible(rows));
+    if (!candidates.length) {
+      const layout = tryAssign(targets.map((_,j) => capacityNeed(j)));
+      if (!layout) throw new Error('目标词条栏位不足。');
+      const left = targets.map(t => t.req);
+      candidates.push(layout.map(row => row.map((take,j) => {
+        const x = take ? Math.min(15,left[j]) : 0;
+        left[j] -= x;
+        return x;
+      })));
     }
-
-    // 生成候选（原始分配 sub + 改进候选 improvedSub）
-    const candidates = improvedSub ? [sub, improvedSub] : [sub];
-    const candidatesDiffer = candidates.length > 1 && JSON.stringify(improvedSub) !== JSON.stringify(sub);
-
-    // 选最优候选：候选不同时用宽松精度快速排序，胜者再用精确精度求解展示
-    let bestSub = sub;
-    if (candidatesDiffer) {
-      if (progress) progress({ phase: 'compare' });
-      const looseTotals = candidates.map(cand => {
-        let t = 0;
-        for (let g = 0; g < n; g++) t += stoneOf(evalGear(g, cand, LOOSE_EPS));
-        return t;
-      });
-      let bestIdx = 0;
-      for (let i = 1; i < candidates.length; i++) {
-        if (looseTotals[i] < looseTotals[bestIdx] - 0.5) bestIdx = i;
-      }
-      // 两个候选差距很小（<5 石头）时用精确值复核，避免宽松精度误判
-      if (Math.abs(looseTotals[0] - looseTotals[1]) < 5) {
-        const p0 = (() => { let t = 0; for (let g = 0; g < n; g++) t += stoneOf(evalGear(g, candidates[0], 1e-9)); return t; })();
-        const p1 = (() => { let t = 0; for (let g = 0; g < n; g++) t += stoneOf(evalGear(g, candidates[1], 1e-9)); return t; })();
-        bestIdx = p1 < p0 - 1e-9 ? 1 : 0;
-      }
-      bestSub = candidates[bestIdx];
-    }
-
-    const fmtCost = x => {
-      if (Math.abs(x - Math.round(x)) < 1e-9) return String(Math.round(x));
-      return x.toFixed(digitsOpt).replace(/0+$/, '').replace(/\.$/, '');
-    };
-
-    let totalStone = 0;
-    let totalKeyStone = 0;
-    let totalKeys = 0;
-    const detail = [];
-    const gearResults = [];
-    // 每件装备各自子策略的“下一步动作”（不再只给负担最重的一件）
-    const gearActions = [];
-    let chosen = -1;
-    let chosenWork = -1;
-
-    for (let g = 0; g < n; g++) {
-      const subs = [];
-      let work = 0;
-      for (let j = 0; j < m; j++) {
-        if (bestSub[g][j] > 0) subs.push(targets[j].name + bestSub[g][j]);
-        work += Math.max(0, bestSub[g][j] - cur[g][j]);
-      }
-      const r = evalGear(g, bestSub, 1e-9);
-      gearResults[g] = r;
-      const mm = String(r.cost || '').match(/^([\d.]+)\/([\d.]+)-([\d.]+)$/);
-      totalStone += mm ? parseFloat(mm[1]) : 0;
-      totalKeyStone += mm ? parseFloat(mm[2]) : 0;
-      totalKeys += mm ? parseFloat(mm[3]) : 0;
-      detail.push({
-        gear: g + 1,
-        current: gearTexts[g],
-        subTargets: subs.join(','),
-        cost: r.cost || '0/0-0',
-        action: r.action || 'd0',
-      });
-
-      // 单件装备的下一步：免费解锁 → 新锁 → 洗练，与单装备页展示顺序一致。
-      // 各装备洗练互不影响，可任意交错，故每件都给出各自子策略的首步。
-      // 注意：单装备求解器在“该装备已满足子目标”时返回 action='d0'
-      //（子目标已达标但整体目标未达标时会出现），此时不能加装备前缀，
-      // 否则会输出 `1d0` 这种无法翻译的 token。
-      const perGearTokens = (unlock, actionStr) => {
-        if (String(actionStr || '').trim() === 'd0') return ['d0'];
-        const out = [];
-        for (const u of unlock || []) out.push(`${g + 1}u${u}`);
-        for (const t of String(actionStr || '').split(',').map(s => s.trim()).filter(Boolean)) {
-          out.push(`${g + 1}${t}`);
-        }
-        return out.length ? out : ['d0'];
-      };
-      const gearKeyTokens = perGearTokens(r.preUnlock, r.action);
-      const gearStoneTokens = perGearTokens(r.stoneOnlyPreUnlock, r.stoneOnlyAction);
-      gearActions.push({
-        gear: g + 1,
-        subTargets: subs.join(','),
-        cost: r.cost || '0/0-0',
-        keyTokens: gearKeyTokens,
-        stoneTokens: gearStoneTokens,
-      });
-
-      if (work > chosenWork) {
-        chosenWork = work;
-        chosen = g;
+    // 合并目标的缺口可能在一件装备的多个栏位上一次补齐。
+    // 保留其余装备贡献，比较集中补足与摊分；不能把成员当作互斥达标条件。
+    for (let j=0; j<m; j++) {
+      if (targets[j].names.length < 2 || !deficit[j] || deficit[j] > 15) continue;
+      for (let g=0; g<n; g++) {
+        if (curSlots[g][j] < 2 && (m > 1 || deficit[j] > 6)) continue;
+        const alt = sub.map((row,i) => {
+          const next = row.slice();
+          next[j] = cur[i][j] + (i === g ? deficit[j] : 0);
+          return next;
+        });
+        if (alt[g][j] <= 15 * targets[j].names.length && feasible(alt)) candidates.push(alt);
       }
     }
-
-    if (chosen === -1 || !gearResults[chosen]) {
-      // 没有任何装备需要洗练：返回 d0，但保留逐件结构（与正常返回一致）
-      return { ...d0result, detail, gearActions };
-    }
-
-    const keyRes = gearResults[chosen];
-    const keyTokens = [];
-    for (const u of keyRes.preUnlock || []) keyTokens.push(`${chosen + 1}u${u}`);
-    for (const t of String(keyRes.action || '').split(',').map(s => s.trim()).filter(Boolean)) {
-      keyTokens.push(`${chosen + 1}${t}`);
-    }
-
-    const stoneTokens = [];
-    for (const u of keyRes.stoneOnlyPreUnlock || []) stoneTokens.push(`${chosen + 1}u${u}`);
-    for (const t of String(keyRes.stoneOnlyAction || '').split(',').map(s => s.trim()).filter(Boolean)) {
-      stoneTokens.push(`${chosen + 1}${t}`);
-    }
-
-    const costStr =
-      `${fmtCost(totalStone)}/` +
-      `${fmtCost(totalKeyStone)}-` +
-      `${fmtCost(totalKeys)}`;
-
-    return {
-      cost: costStr,
-      // 兼容旧字段：仍返回“负担最重装备”的首步（默认允许秘钥）。
-      action: keyTokens.join(','),
-      text: `${costStr}|${keyTokens.join(',')}`,
-      stoneOnlyAction: stoneTokens.join(','),
-      // 4 件装备各自的下一步动作（角色版 UI 逐件展示）
-      gearActions,
-      expected: {
-        stoneOnly: totalStone,
-        withKeysStone: totalKeyStone,
-        withKeysKeys: totalKeys,
-      },
-      approx: true,
-      detail,
-      graph: {
-        mode: 'decomposed',
-        gears: n,
-        perGearSolves: gearResults.filter(Boolean).length,
-      },
-    };
+    return allocate({
+      gearTexts, cur, targets, candidates, solveGear, options,
+    });
   }
 
   // 默认使用分解近似；如需原精确全局 MDP，可传 options.exact = true
-  if (options.exact !== true) {
+  if (options.exact !== true || options.ruleVersion === 'global' || targets.some(t => t.names.length > 1 || t.minGears > 1)) {
     return solveCharacterDecomposed();
   }
 
@@ -1803,4 +1647,140 @@ function solveCharacter(currentStr, targetStr, options = {}) {
   };
 }
 
-export { solveCharacter };
+export {
+  solveCharacter,
+};
+
+// 一个非合并目标时，同一件最多一条有用词条。0=缺词条，16=全空，
+// 其余为实际阶数。按各阶出现次数编码，装备顺序不影响代价，共 C(20,4) 个状态。
+const EMPTY = 16;
+const unit = Array.from({ length: 17 }, (_, i) => 5 ** i);
+const composition = a => a.reduce((sum, x) => sum + unit[x], 0);
+
+function hitChance(name) {
+  const target = EFFECT_INDEX.get(name);
+  function draw(slot, used, total) {
+    if (slot === 3) return 0;
+    const rate = SLOT_GET[slot];
+    let p = (1 - rate) * draw(slot + 1, used, total);
+    for (let i = 0; i < EFFECTS.length; i++) {
+      if (used & (1 << i)) continue;
+      const w = EFFECTS[i][1];
+      p += rate * w / total * (i === target ? 1 : draw(slot + 1, used | (1 << i), total - w));
+    }
+    return p;
+  }
+  return draw(0, 0, 1);
+}
+
+function solveAdaptive(initial, locks, target, options) {
+  const hit = hitChance(target.name);
+  const layers = [[], [], [], [], []];
+  const index = new Map(), configurations = [], codes = [];
+  function enumerate(a, min, total, empty) {
+    if (a.length === 4) {
+      const id = configurations.length;
+      codes.push(composition(a));
+      index.set(codes[id], id);
+      configurations.push(a);
+      layers[empty].push(id);
+      const coverage = a.filter(x => x !== 0 && x !== EMPTY).length;
+      if (total >= target.req && coverage >= target.minGears) value[id] = 0;
+      return;
+    }
+    for (let x = min; x <= EMPTY; x++) {
+      enumerate([...a, x], x, total + (x === EMPTY ? 0 : x), empty + (x === EMPTY));
+    }
+  }
+  const value = new Float64Array(4845).fill(Infinity);
+  const action = new Uint8Array(value.length);
+  const fixed = new Uint8Array(value.length);
+  const sum = new Float64Array(value.length * 16).fill(1);
+  const mass = new Float64Array(value.length * 16);
+  enumerate([], 0, 0, 0);
+  const exclude = options.ruleVersion === 'global';
+  const chance = (old, x) => old ? TIER_P[x] / (exclude ? 1 - TIER_P[old] : 1) : hit * TIER_P[x];
+  for (const layer of layers) {
+    // 首洗强制应用，两个分支都少一件空装，已在上一层算好。
+    for (const id of layer) {
+      if (value[id] === 0 || configurations[id][3] !== EMPTY) continue;
+      const base = codes[id] - unit[EMPTY];
+      value[id] = 1 + hit * value[index.get(base + unit[11])] +
+        (1 - hit) * value[index.get(base + unit[0])];
+      action[id] = EMPTY;
+    }
+    // 确定当前最小值，反推哪些前驱能通过一次洗练到这里。
+    // 持有时洗数值，缺失时洗效果，较差结果保留。拒绝质量移到等式左边。
+    while (layer.length) {
+      let j = 0;
+      for (let k = 1; k < layer.length; k++) if (value[layer[k]] < value[layer[j]]) j = k;
+      const dst = layer[j], a = configurations[dst];
+      layer[j] = layer[layer.length - 1];
+      layer.pop();
+      fixed[dst] = 1;
+      for (let i = 0; i < 4; i++) {
+        const x = a[i];
+        if (!x || x === EMPTY || a[i-1] === x) continue;
+        for (let old = 0; old <= 15; old++) {
+          if (old === x) continue;
+          const src = index.get(codes[dst] - unit[x] + unit[old]);
+          if (fixed[src] || value[src] === 0) continue;
+          const p = chance(old, x), slot = src * 16 + old;
+          sum[slot] += p * value[dst];
+          mass[slot] += p;
+          const candidate = sum[slot] / mass[slot];
+          if (candidate < value[src] - 1e-10) {
+            value[src] = candidate;
+            action[src] = old;
+          }
+        }
+      }
+    }
+  }
+  const root = index.get(composition(initial)), v = value[root];
+  const amount = Number(v.toFixed(options.digits ?? 6));
+  const cost = amount + '/' + amount + '-0';
+
+  // 同一张四件价值表可直接比较所有首步，不必重跑四次。
+  // 先洗指定装备一次（1 石），首洗强制应用，否则较差结果可保留，再按最优策略继续。
+  const gearActions = initial.map((old, g) => {
+    const gear = g + 1;
+    const rows = options.preview === false ? null : [];
+    let firstCost = 1, canImprove = false;
+    for (let x = 0; x <= 15; x++) {
+      let probability;
+      if (old === EMPTY) probability = x === 11 ? hit : x === 0 ? 1 - hit : 0;
+      else if (!x) probability = old ? 0 : 1 - hit;
+      else probability = exclude && old === x ? 0 : chance(old, x);
+      if (!probability) continue;
+      const remaining = value[index.get(codes[root] - unit[old] + unit[x])];
+      const improves = remaining < v - 1e-8;
+      const apply = old === EMPTY || improves;
+      firstCost += probability * (apply ? remaining : v);
+      if (improves) canImprove = true;
+      if (rows) {
+        const label = x ? EFFECT[target.name] + x + '阶' : '未获得' + EFFECT[target.name];
+        rows.push({ label, probability, remaining, apply });
+      }
+    }
+    // 已经满阶或只缺其他件的覆盖时，不应提示解锁、消耗资源。
+    if (!canImprove) return { gear, keyTokens: ['d0'], stoneTokens: ['d0'] };
+    const tokens = maskBits(locks[g]).map(i => gear + 'u' + (i + 1));
+    tokens.push(gear + (old === EMPTY || !old ? 'xg' : 'sz'));
+    const preview = rows ? forecast(rows, v, old === EMPTY) : undefined;
+    if (preview) preview.hit = hit;
+    return {
+      gear, keyTokens: tokens, stoneTokens: tokens, preview, stonePreview: preview,
+      extraStone: Math.max(0, firstCost - v),
+    };
+  });
+  // 兼容只读单个首步的调用方，并列时仍按原来的顺序选取。
+  const first = gearActions[initial.indexOf(action[root])].keyTokens.join(',');
+  return {
+    action: first, stoneOnlyAction: first, cost, text: cost + '|' + first,
+    expected: { stoneOnly: v, withKeysStone: v, withKeysKeys: 0 },
+    approx: false,
+    gearActions,
+    graph: { mode: 'adaptive', stoneOnlyStates: value.length, withKeysStates: value.length },
+  };
+}

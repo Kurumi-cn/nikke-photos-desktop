@@ -39,10 +39,10 @@ module.exports=async function({window:win,cacheRoot}){
   await host("[...document.querySelectorAll('.reroll-import-dialog .dlg-foot button')].find(b=>b.textContent==='取消').click()");await until(()=>js("!document.querySelector('#import-completed-character').disabled"),'cancel response');assert.deepEqual(await board(),initial);report.cancelUnchanged=true;
   await open();
   await host(`document.querySelector('input[name=reroll-import-character][value="${complete.nameCode}"]').click()`);
-  if(!web.isOffscreen()){win.showInactive();win.focus()}await delay(180);fs.writeFileSync(path.join(cacheRoot,'reroll-import-picker.png'),(await web.capturePage(undefined,{stayHidden:true,stayAwake:true})).toPNG());
+  if(!web.isOffscreen() && process.env.NIKKE_QA_HIDDEN!=='1'){win.showInactive();win.focus()}await delay(180);fs.writeFileSync(path.join(cacheRoot,'reroll-import-picker.png'),(await web.capturePage(undefined,{stayHidden:true,stayAwake:true})).toPNG());
   const before=await host("JSON.stringify(Object.fromEntries(Object.entries({...localStorage}).filter(([key])=>key.startsWith('nikke-photos/profiles/'))))");
   const targetsBefore=await js("[...document.querySelectorAll('.equipment-target-rows')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.type==='checkbox'?e.checked:e.value))");
-  const rule=await js("document.querySelector('#calculation-rule').value"),conditions=await js("[...document.querySelectorAll('.global-condition-row')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.value))");
+  const rule=await js("document.querySelector('#calculation-rule-help').textContent"),conditions=await js("[...document.querySelectorAll('.global-condition-row')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.value))");
   await host("document.querySelector('#panel-equipment-reroll iframe').contentWindow.postMessage({type:'nikke-reroll:import-result',requestId:'wrong-nonce',payload:{version:1,equipments:[]}},'nikke://reroll')");await delay(50);assert.deepEqual(await board(),initial);report.wrongNonceIgnored=true;
   await host("document.querySelector('.reroll-import-dialog [type=submit]').click()");await until(()=>js("document.querySelector('#import-character-status').textContent.includes('已导入')"),'import result');
   await until(()=>js("!!document.querySelector('.desktop-import-summary img:not([hidden])')?.naturalWidth"),'import portrait');
@@ -51,7 +51,7 @@ module.exports=async function({window:win,cacheRoot}){
   await js('scrollTo(0,0)');await delay(150);fs.writeFileSync(path.join(cacheRoot,'reroll-imported-header.png'),(await web.capturePage()).toPNG());
   report.importPortraitInHeader=true;
   const actual=await board();assert.deepEqual(actual[0],[{stat:'攻击力增加',tier:6,locked:false},{stat:'空词条',tier:0,locked:false},{stat:'暴击率增加',tier:1,locked:false}]);assert.equal(actual[1][0].tier,12);assert.equal(actual[2][0].stat,'最大装弹数增加');assert.equal(actual[3][0].stat,'蓄力速度增加');report.fourSlotsCorrect=true;
-  assert.deepEqual(await js("[...document.querySelectorAll('.equipment-target-rows')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.type==='checkbox'?e.checked:e.value))"),targetsBefore);assert.equal(await js("document.querySelector('#calculation-rule').value"),rule);assert.deepEqual(await js("[...document.querySelectorAll('.global-condition-row')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.value))"),conditions);report.targetsRuleConditionsPreserved=true;
+  assert.deepEqual(await js("[...document.querySelectorAll('.equipment-target-rows')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.type==='checkbox'?e.checked:e.value))"),targetsBefore);assert.equal(await js("document.querySelector('#calculation-rule-help').textContent"),rule);assert.match(rule,/11 阶/);assert.deepEqual(await js("[...document.querySelectorAll('.global-condition-row')].map(c=>[...c.querySelectorAll('select,input')].map(e=>e.value))"),conditions);report.targetsRuleConditionsPreserved=true;
   assert.equal(await host("JSON.stringify(Object.fromEntries(Object.entries({...localStorage}).filter(([key])=>key.startsWith('nikke-photos/profiles/'))))"),before);report.profileUnchanged=true;
   assert.match(await js("document.querySelector('#result').textContent"),/重新计算/);
   const persisted=await js("JSON.parse(localStorage.getItem('nikke-tools:workshop:draft:v1')).four.map(e=>e.initialInput)");assert.equal(persisted[0][0].tier,6);report.draftSaved=true;
@@ -66,20 +66,22 @@ module.exports=async function({window:win,cacheRoot}){
   await js("document.querySelector('#calculate').click()");await until(()=>js("document.querySelector('#app').getAttribute('aria-busy')==='false' && !document.querySelector('#result').textContent.includes('正在计算')"),'calculation');
   assert.equal(await js("document.querySelector('#message').textContent"),'');report.calculation=await js("document.querySelector('#result').textContent.slice(0,1000)");assert.match(report.calculation,/0/);
   report.simulator=await require('./check-simulator-import.cjs')({window:win,frame,cacheRoot,complete,invalid});
-  await host("document.querySelector('#tab-key-strategy').click()");
-  let keys;await until(async()=>{keys=web.mainFrame.frames.find(f=>f.url.includes('/keys/index.html'));return keys&&await keys.executeJavaScript("document.documentElement.dataset.calculatorReady==='true'")},'key ready');
-  await keys.executeJavaScript("document.querySelector('#collection-select').value='manual-four-equipment';document.querySelector('#collection-select').dispatchEvent(new Event('change',{bubbles:true}))");
-  await keys.executeJavaScript("document.querySelector('#import-completed-character').click()");await until(()=>host("!!document.querySelector('.reroll-import-dialog[open]')"),'key picker');
+  assert.equal(await host("!!document.querySelector('#tab-key-strategy')"),false)
+  await js("document.querySelector('#resource-strategy').click()")
+  assert.equal(await js("document.querySelector('#calculation-mode').value"),'dynamic')
+  assert.deepEqual(await board(),actual)
+  await select('.equipment-current-rows .tier-select','5')
+  await js("document.querySelector('#import-completed-character').click()");await until(()=>host("!!document.querySelector('.reroll-import-dialog[open]')"),'key picker');
   await host(`document.querySelector('input[name=reroll-import-character][value="${complete.nameCode}"]').click();document.querySelector('.reroll-import-dialog [type=submit]').click()`);
-  await until(()=>keys.executeJavaScript("document.querySelector('#import-character-status').textContent.includes('已导入')"),'key import');
-  assert.equal(await keys.executeJavaScript("document.querySelector('.equipment-current-rows .tier-select').value"),'6');
-  assert.equal(await keys.executeJavaScript("document.querySelector('#resource-strategy').value"),'zbx-keys');
-  assert.equal(await keys.executeJavaScript("JSON.parse(localStorage.getItem('nikke-tools:keys:draft:v1')).four[0].initialInput[0].tier"),6);
+  await until(()=>js("document.querySelector('#import-character-status').textContent.includes('已导入')&&document.querySelector('.equipment-current-rows .tier-select').value==='6'&&!document.querySelector('#import-completed-character').disabled"),'key import');
+  assert.equal(await js("document.querySelector('.equipment-current-rows .tier-select').value"),'6');
+  assert.equal(await js("document.querySelector('#resource-strategy').checked"),true);
+  assert.equal(await js("JSON.parse(localStorage.getItem('nikke-tools:workshop:draft:v1')).four[0].initialInput[0].tier"),6);
   assert.equal(await host("JSON.stringify(Object.fromEntries(Object.entries({...localStorage}).filter(([key])=>key.startsWith('nikke-photos/profiles/'))))"),before);
-  await until(()=>keys.executeJavaScript("!!document.querySelector('.desktop-import-summary img:not([hidden])')?.naturalWidth"),'key portrait');
-  await keys.executeJavaScript('scrollTo(0,0)');await delay(150);fs.writeFileSync(path.join(cacheRoot,'keys-imported-header.png'),(await web.capturePage()).toPNG());
+  await until(()=>js("!!document.querySelector('.desktop-import-summary img:not([hidden])')?.naturalWidth"),'key portrait');
+  await js('scrollTo(0,0)');await delay(150);fs.writeFileSync(path.join(cacheRoot,'keys-imported-header.png'),(await web.capturePage()).toPNG());
   report.keyImportPortrait=true;
-  report.keysImportAndIndependentDraft=true;
+  report.keysImportAndSharedBoard=true;
   return report;
 };
 

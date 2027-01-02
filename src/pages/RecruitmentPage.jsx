@@ -13,11 +13,13 @@ import OrdinaryRecruitment from '../components/OrdinaryRecruitment.jsx'
 import CollabRecruitStage from '../components/CollabRecruitStage.jsx'
 
 const characters = new Map(BUILTIN_CHARACTERS.map(character => [character.resourceId, character]))
+const poolIds = [...Object.keys(specialRecruitBanners), 'ordinary', 'collab']
 const collabCharacters = collabGroups.flatMap(group => group.members.map(id => characters.get(id)))
 const presentations = {
   marian: { movie: 'marian-queen', period: '10 月 29 日维护后至 11 月 19 日 03:59:59', publication: '10 月 29 日' },
   sky: { movie: 'sky', period: '11 月 19 日维护后至 12 月 3 日 03:59:59', publication: '11 月 19 日' },
   scarlet: { movie: 'scarlet-goddeath', period: '11 月 5 日 04:00 至 11 月 26 日 03:59:59', publication: '10 月 29 日' },
+  dorothy: { movie: 'dorothy-goddess', period: '12 月 31 日 23:00 至 2027 年 1 月 22 日 03:59:59' },
 }
 const media = file => assetUrl('recruitment/' + file)
 const number = value => value.toLocaleString('zh-CN')
@@ -43,7 +45,7 @@ export default function RecruitmentPage() {
   }, [day])
 
   const requestedPool = params.get('pool')
-  const pool = ['ordinary', 'collab', ...Object.keys(specialRecruitBanners)].includes(requestedPool) ? requestedPool : 'marian'
+  const pool = poolIds.includes(requestedPool) ? requestedPool : poolIds[0]
   return <main className="recruit-page" aria-label="招募模拟">
     {pool === 'ordinary' ? <OrdinaryRecruitment day={day} /> : <SpecialRecruitment key={pool} pool={pool} day={day} />}
   </main>
@@ -143,7 +145,9 @@ function SpecialRecruitment({ pool, day }) {
           <p>这是自选联动模拟池。每次招募有 2% 概率获得当前选择的角色，其他联动角色不会在本次招募中出现。</p>
           {featuredId ? <RecruitPoolRates pools={collabPools(featuredId)} /> : <p>先在群像中选择 UP。其余概率为朝圣者／超规格 0.5%、普通 SSR 1.5%、SR 43%、R 53%。</p>}
         </> : <>
-          <p>{name}特殊招募，2026 年{presentations[pool].period}（北京时间）。名单与概率取自{presentations[pool].publication}国际服公示的本池专栏。</p>
+          <p>{name}特殊招募，2026 年{presentations[pool].period}（北京时间）。{pool === 'dorothy'
+            ? '国际服新年公告确认 SSR 总概率 4%，桃乐丝：女神占 1%。非 UP 角色和各组分配沿用本地常驻名单及朝圣者池模拟规则，未逐人核对当期公示。'
+            : '名单与概率取自' + presentations[pool].publication + '国际服公示的本池专栏。'}</p>
           <RecruitPoolRates pools={banner.pools} />
         </>}
         {banner?.dailyFree && <p>每日免费单抽于北京时间 04:00 刷新。免费抽不发放黄金积分券。</p>}
@@ -179,7 +183,7 @@ function FeaturedStage({ banner, character, suspended, payment, probability, act
     <div className="recruit-stage-controls">
       <div className="recruit-copy">
         {banner.id !== 'sky' && <>
-          <p className="recruit-period">国际服四周年 · 2026 年特殊招募</p>
+          <p className="recruit-period">{banner.id === 'dorothy' ? '国际服新年 · 2027 年特殊招募' : '国际服四周年 · 2026 年特殊招募'}</p>
           <p className="recruit-pilgrim" lang="en">{character.corporation}</p>
           <p className="recruit-pickup" lang="en">PICK UP</p>
           <p className="recruit-special">特殊招募</p>

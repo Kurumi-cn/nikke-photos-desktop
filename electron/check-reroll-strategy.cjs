@@ -5,7 +5,6 @@ module.exports=async({window:win,cacheRoot})=>{
  const until=async fn=>{for(let i=0;i<150;i++){if(await fn())return;await delay(100)}throw Error('reroll strategy setup timeout')};
  web.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(d,callback)=>{remote.push(d.url);callback({cancel:true})});
  try {
-  await until(()=>host("!!document.querySelector('.topbar')"));
   await until(()=>host("!!document.querySelector('.topbar')"));await host("[...document.querySelectorAll('button')].find(b=>b.textContent==='知道了')?.click();location.hash='/tools'");
   await until(()=>host("!!document.querySelector('#tab-equipment-reroll')"));await host("document.querySelector('#tab-equipment-reroll').click()");
   let frame;await until(async()=>{frame=web.mainFrame.frames.find(f=>f.url.includes('/equipment-reroll/index.html'));return frame&&await frame.executeJavaScript("!!document.querySelector('#resource-strategy')")});
@@ -17,7 +16,7 @@ module.exports=async({window:win,cacheRoot})=>{
   const ux=await require('./check-reroll-ux.cjs')({window:win,cacheRoot});
   await host("document.querySelector('#tab-equipment-reroll').click()");
   const simulator=await require('./check-simulator.cjs')(win,cacheRoot);
-  assert.equal(await host('JSON.stringify({...localStorage})'),hostBefore);
+  await require('./check-tool-storage.cjs')(web,hostBefore,'equipment-simulator','equipment-reroll')
   const split=await require('./check-calculator-split.cjs')({window:win});assert.equal(remote.length,0);
   return {appIdentity:{currentAppLoaded:true},navigation,strategy,ux,simulator,split,boundary,offline:true,hostStorageUnchanged:true};
  } catch(e) {fs.writeFileSync(path.join(cacheRoot,'failure.png'),(await web.capturePage()).toPNG());throw e}

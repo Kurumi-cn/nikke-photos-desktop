@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import ExcelJS from "exceljs";
+import { recordRuleLabel } from "./resultRecords.js";
 
 const COLORS = {
   primary: "FF1976D2",
@@ -117,7 +118,7 @@ export function createRunRecordsWorkbook(records, formatSavedAt = value => Strin
   sheet.mergeCells("C2:E2");
   const totalCell = sheet.getCell("C2");
   const subtotalCells = [];
-  const totalExpectedCost = records.reduce((sum, record) => sum + Number(record.totalExpectedCost || 0), 0);
+  let totalExpectedCost = 0;
   setFillAndFont(sheet.getCell("A2"), COLORS.primarySoft, COLORS.primaryDark, true);
   setFillAndFont(totalCell, COLORS.primarySoft, COLORS.primaryDark, true);
   totalCell.font = { ...totalCell.font, size: 14 };
@@ -129,11 +130,14 @@ export function createRunRecordsWorkbook(records, formatSavedAt = value => Strin
   records.forEach(record => {
     const characterHeaderRow = rowNumber;
     sheet.mergeCells(characterHeaderRow, 1, characterHeaderRow, 3);
-    sheet.getCell(characterHeaderRow, 1).value = `${record.characterName || "未知妮姬"} · ${record.mode === "global" ? "全局" : "独立"} · ${formatSavedAt(record.savedAt)}`;
-    sheet.getCell(characterHeaderRow, 4).value = "妮姬小计";
+    sheet.getCell(characterHeaderRow, 1).value = `${record.characterName || "未知妮姬"} · ${record.mode === "global" ? "全局" : "独立"} · ${recordRuleLabel(record)} · ${formatSavedAt(record.savedAt)}`;
+    sheet.getCell(characterHeaderRow, 4).value = record.archived ? "不计入总计" : "妮姬小计";
     sheet.getCell(characterHeaderRow, 5).value = Number(record.totalExpectedCost || 0);
     sheet.getCell(characterHeaderRow, 5).numFmt = '#,##0.0 "颗"';
-    subtotalCells.push(`E${characterHeaderRow}`);
+    if (!record.archived) {
+      subtotalCells.push(`E${characterHeaderRow}`);
+      totalExpectedCost += Number(record.totalExpectedCost || 0);
+    }
     sheet.getRow(characterHeaderRow).height = 25;
     sheet.getRow(characterHeaderRow).eachCell({ includeEmpty: true }, cell => {
       setFillAndFont(cell, COLORS.section, COLORS.primaryDark, true);

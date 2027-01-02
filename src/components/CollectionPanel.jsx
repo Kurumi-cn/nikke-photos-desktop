@@ -4,6 +4,7 @@ import {isCnCharacter} from '../lib/cnRoster.js'
 import {applyFilters,countActiveFilters} from '../lib/roster.js'
 import FilterBar from './FilterBar.jsx'
 import CharacterAvatar from './CharacterAvatar.jsx'
+import ScrollingName from './ScrollingName.jsx'
 import ScreenshotSettings from './ScreenshotSettings.jsx'
 import CollectionResults from './CollectionResults.jsx'
 import {pinyin} from 'pinyin-pro'
@@ -138,7 +139,7 @@ export default function CollectionPanel({bridge,disabled,hwnd,onActive,includeSc
       <FilterBar selected={selected} toggles={toggles} activeCount={activeCount} onToggleOption={toggleOption} onToggleSwitch={key=>setToggles(old=>({...old,[key]:!old[key]}))} onClear={clearFilters} hiddenSwitches={['cnPublished']}/>
     </fieldset>
     <div className="collection-list-actions"><label><input type="checkbox" disabled={locked} checked={onlySelected} onChange={e=>setOnlySelected(e.target.checked)}/>只看已选</label><button disabled={locked||!filtered.length} onClick={()=>setCodes(old=>[...new Set([...old,...filtered.map(c=>c.nameCode)])])}>选择当前筛选</button><button disabled={locked||!codes.length} onClick={()=>setCodes([])}>清空选择</button></div>
-    <div className="maa-roster" aria-label="采集角色列表">{filtered.map(c=><label className={`maa-roster-item${codes.includes(c.nameCode)?' selected':''}`} key={c.nameCode}><input aria-label={`采集 ${c.nameCn}`} type="checkbox" checked={codes.includes(c.nameCode)} disabled={locked} onChange={()=>select(c.nameCode)}/><CharacterAvatar path={c.avatar} alt=""/><span><strong>{displayName(c)}</strong><CollectionRoleIcons character={c}/></span></label>)}</div>
+    <div className="maa-roster" aria-label="采集角色列表">{filtered.map(c=><label className={`maa-roster-item${codes.includes(c.nameCode)?' selected':''}`} key={c.nameCode}><input aria-label={`采集 ${c.nameCn}`} type="checkbox" checked={codes.includes(c.nameCode)} disabled={locked} onChange={()=>select(c.nameCode)}/><CharacterAvatar path={c.avatar} alt=""/><span><strong><ScrollingName name={displayName(c)} /></strong><CollectionRoleIcons character={c}/></span></label>)}</div>
     {!filtered.length&&<div className="collection-empty">没有符合条件的角色。<button onClick={()=>{setQuery('');clearFilters();setOnlySelected(false)}} disabled={locked}>重置筛选</button></div>}
    </section><aside className="maa-card collection-queue"><h3>采集顺序 <span className="collection-muted">{codes.length} 名</span></h3><p>按顺序逐个读取，可调整先后。</p>{!codes.length?<div className="collection-empty">从左侧勾选需要采集的角色</div>:<ol aria-label="采集顺序">{codes.map((code,index)=>{const c=byCode.get(code);return <li key={code}><span className="collection-order">{index+1}</span><CharacterAvatar path={c?.avatar} alt=""/><strong>{displayName(c)}</strong><div><button disabled={locked||index===0} aria-label={`上移 ${c.nameCn}`} onClick={()=>move(index,-1)}>↑</button><button disabled={locked||index===codes.length-1} aria-label={`下移 ${c.nameCn}`} onClick={()=>move(index,1)}>↓</button><button disabled={locked} aria-label={`移除 ${c.nameCn}`} onClick={()=>select(code)}>×</button></div></li>})}</ol>}<small className="collection-muted">{saveNote||'本次打开期间保留选择，重开软件后清空。'}</small></aside></div>
   </div>

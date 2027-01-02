@@ -1,7 +1,7 @@
 {
   "repo": "Jgaram/nikke-calc",
-  "commit": "0b36225a8d647e70c2191b176e46c555d1810302",
-  "date": "2026-12-11",
+  "commit": "bb6631eb2bd67bfe6ddf11b62770ab418a2f884a",
+  "date": "2026-12-30",
   "schemaVersion": 2,
   "characters": [
     {
@@ -2535,6 +2535,19 @@
       "favorite": false,
       "supported": true,
       "reason": ""
+    },
+    {
+      "code": "5191",
+      "resourceId": "474",
+      "name": "桃乐丝：女神（预览）",
+      "preview": true,
+      "engineName": "도로시 : 갓데스",
+      "burst": "2",
+      "weapon": "SMG",
+      "element": "수냉",
+      "favorite": false,
+      "supported": true,
+      "reason": ""
     }
   ],
   "cubes": [
@@ -2596,7 +2609,7 @@
       "id": 13002,
       "name": "遗迹治疗魔方",
       "engineName": "렐릭 힐링 큐브",
-      "limited": true
+      "limited": false
     },
     {
       "id": 12002,
@@ -2608,7 +2621,7 @@
       "id": 10009,
       "name": "遗迹辅助魔方",
       "engineName": "렐릭 어시스터 큐브",
-      "limited": true
+      "limited": false
     },
     {
       "id": 10007,

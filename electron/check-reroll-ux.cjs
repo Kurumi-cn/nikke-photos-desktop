@@ -2,18 +2,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 module.exports=async({window:win,cacheRoot})=>{
  const web=win.webContents,host=s=>web.executeJavaScript(s),report={};
- win.show();win.focus();web.focus();
- assert.equal(await host("document.querySelector('#tab-key-strategy > span').textContent"),'洗词条计算器');
- assert.equal(await host("document.querySelector('#tab-key-strategy > small').textContent"),'（允许自订秘钥）');
- for(const [id,entry] of [['equipment-reroll','/equipment-reroll/index.html'],['key-strategy','/keys/index.html']]) {
-  await host(`document.querySelector('#tab-${id}').click()`);
-  const frame=web.mainFrame.frames.find(f=>f.url.includes(entry)),js=s=>frame.executeJavaScript(s);
+ if(process.env.NIKKE_QA_HIDDEN!=='1'){win.show();win.focus();web.focus()}
+ assert.equal(await host("document.querySelector('#tab-equipment-reroll > span').textContent"),'洗词条计算器')
+ assert.equal(await host("!!document.querySelector('#tab-key-strategy')"),false)
+ const id='equipment-reroll'
+ await host("document.querySelector('#tab-equipment-reroll').click()")
+ const frame=web.mainFrame.frames.find(f=>f.url.includes('/equipment-reroll/index.html')),js=s=>frame.executeJavaScript(s)
+ for(const keys of [false,true]) {
+  const strategy=keys?'keys':'stone'
+  if(await js("document.querySelector('#resource-strategy').checked")!==keys)await js("document.querySelector('#resource-strategy').click()")
+  assert.equal(await js("document.querySelector('#resource-strategy').checked"),keys)
   const select=async(selector,value)=>{await js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`);await delay(40)};
   await select('#collection-select','single-equipment');
   await select('#initial-rows .stat-select','最大装弹数增加');await select('#initial-rows .tier-select','15');
-  for(const value of ['cn-legacy','global-current']){await select('#calculation-rule',value);assert.match(await js("document.querySelector('#calculation-rule-help').textContent"),value==='cn-legacy'?/^旧规则：/:/^新规则：/)}
-  const rule=await js("(()=>{const e=document.querySelector('#calculation-rule-help'),s=getComputedStyle(e);return {text:e.textContent,underline:s.textDecorationLine.includes('underline'),padding:parseFloat(s.paddingTop),color:s.color}})()");
-  assert.match(rule.text,/^(新|旧)规则：/);assert.ok(rule.underline&&rule.padding>=12);
+  assert.equal(await js("!!document.querySelector('#calculation-rule')"),false)
+  assert.match(await js("document.querySelector('#calculation-rule-help').innerText"),/三栏全空.*固定 11 阶.*强制应用/)
+  assert.ok(await js("document.querySelector('#calculation-rule-help').getClientRects().length"))
   // Actual trusted keyboard input exercises the automatic next-field path;
   // Cross-origin native picker restrictions must fall back to an actual selectable list.
   await host(`document.querySelector('#panel-${id} iframe').focus()`);
@@ -28,9 +32,9 @@ module.exports=async({window:win,cacheRoot})=>{
   assert.equal(await js("!!document.querySelector('.tier-picker')"),false);
   for(const scope of ['single-equipment','manual-four-equipment']) {
    await select('#collection-select',scope);
-   if(id==='key-strategy'&&scope==='manual-four-equipment'){
-    assert.equal(await js("document.querySelector('#calculation-rule [value=global-current]').disabled"),true);
-    await select('#calculation-rule','global-current');assert.equal(await js("document.querySelector('#calculation-rule').value"),'cn-legacy');
+   if(keys&&scope==='manual-four-equipment'){
+    assert.equal(await js("document.querySelector('#calculation-mode').value"),'dynamic')
+    assert.equal(await js("document.querySelector('#calculation-mode').disabled"),true)
     await js("while(document.querySelectorAll('.character-target-row').length<6)document.querySelector('#add-character-target').click()");
     assert.equal(await js("document.querySelectorAll('.character-target-row').length"),6);
     assert.equal(await js("document.querySelector('#add-character-target').disabled"),true);
@@ -43,13 +47,13 @@ module.exports=async({window:win,cacheRoot})=>{
     const result=await js("(()=>{const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');return {overflow:document.documentElement.scrollWidth>innerWidth,clipped:[...document.querySelectorAll('.tier-select')].filter(e=>!e.disabled&&e.getClientRects().length).some(e=>{const s=getComputedStyle(e);ctx.font=s.font;return ctx.measureText(e.selectedOptions[0].textContent).width+parseFloat(s.paddingLeft)+parseFloat(s.paddingRight)+8>e.clientWidth})}})()");
     assert.deepEqual(result,{overflow:false,clipped:false},`${id} ${scope} ${width}`);
     await js("document.querySelector('#app').scrollIntoView({block:'start'})");await delay(80);
-    fs.writeFileSync(path.join(cacheRoot,`ux-${id}-${scope}-${width||'wide'}.png`),(await web.capturePage()).toPNG());
+    fs.writeFileSync(path.join(cacheRoot,`ux-${strategy}-${scope}-${width||'wide'}.png`),(await web.capturePage()).toPNG());
    }
    await host(`document.querySelector('#panel-${id} iframe').style.width='100%'`);
   }
   await select('#collection-select','single-equipment');
-  assert.equal(await js("document.querySelector('#calculation-rule [value=global-current]').disabled"),false);
-  report[id]={trustedTierPicker:true,fullTierLabels:true,noOverflow:true,scopeRuleBoundary:true};
+  assert.equal(await js("document.querySelector('#resource-strategy').checked"),keys)
+  report[strategy]={trustedTierPicker:true,fullTierLabels:true,noOverflow:true,scopeRuleBoundary:true};
  }
- return {...report,twoLineKeyName:true,characterTargetsAddRemoveSix:true};
+ return {...report,unifiedEntry:true,characterTargetsAddRemoveSix:true};
 };

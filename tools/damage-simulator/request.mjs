@@ -3,7 +3,7 @@ import { AFFIX_TIER_VALUES } from './affixTiers.mjs'
 
 export { catalog as DAMAGE_CATALOG }
 // 上一版本同为 schema 2，原角色映射不变。旧结果只供回看，不参与新核心的差分复用。
-export const canReadDamageEngine = commit => commit === catalog.commit || commit === '67835ca3033a95482749ea2db35a8ee2a0856a92'
+export const canReadDamageEngine = commit => commit === catalog.commit || commit === '0b36225a8d647e70c2191b176e46c555d1810302' || commit === '67835ca3033a95482749ea2db35a8ee2a0856a92'
 export const DAMAGE_STORAGE_KEY = 'nikke-photos/damage-simulator/v1'
 export const DAMAGE_STATS = [
   ['atk_pct','攻击力','StatAtk'], ['element_bonus','优越代码伤害','IncElementDmg'],
@@ -114,6 +114,7 @@ export function buildDamageRequest(draft) {
     if(typeof m.source!=='string'||m.source.length>100)throw Error('角色配置来源无效')
     const g=m.growth
     if(!g || !Array.isArray(g.skills) || g.skills.length!==3 || !['overload','none','T9'].includes(g.gear)) throw Error(`${c.name}养成设置不完整`)
+    if(c.preview && g.skills.some(level=>Number(level)!==10)) throw Error(c.name+'：上游预览仅支持三项技能均为 10 级')
     const v=(val,min,max,label)=>integer(val,min,max,`${c.name}的${label}`)
     const cube=catalog.cubes.find(x=>x.id===Number(g.cubeId))
     if(!cube?.engineName || cube.limited) throw Error(`${c.name}请选择上游支持的魔方`)

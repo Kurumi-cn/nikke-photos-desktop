@@ -7,9 +7,9 @@ import ExportDialog from '../components/ExportDialog.jsx'
 import ShareCodeDialog from '../components/ShareCodeDialog.jsx'
 import { CARD_HEIGHT, CARD_WIDTH, DEFAULT_MODULES, MODULE_OPTIONS } from '../lib/cardLayout.js'
 import { assetUrl, displayName, findCharacter } from '../lib/roster.js'
-import { getResearch, getSynchroLevel, loadRecord, saveRecord, subscribeProfiles } from '../lib/profileStore.js'
+import { getCurrentProfileId, getResearch, getSynchroLevel, loadRecord, saveRecord, subscribeProfiles } from '../lib/profileStore.js'
+import { hasTrainingRecord } from '../lib/statsModel.js'
 import { encodeShareCode, loadShareFields } from '../lib/shareCode.js'
-import { getTestProfile } from '../data/testProfiles.js'
 import { t, tData } from '../lib/i18n.js'
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
@@ -23,19 +23,26 @@ const formatTime = (iso) => {
 
 const DEFAULT_TRANSFORM = { offsetX: 50, offsetY: 0, scale: 100 }
 
+function savePresentation({ code, profileId, artwork, panelScale }) {
+  if (getCurrentProfileId() !== profileId) return
+  const saved = loadRecord(code)
+  if (hasTrainingRecord(saved)) return saveRecord(code, { ...saved, artwork, panelScale })
+}
+
 export default function CharacterPage() {
   const { code } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
   const character = findCharacter(code)
-  const sample = useMemo(() => getTestProfile(code), [code])
+  const profileId = getCurrentProfileId()
   const storedRecord = useMemo(() => loadRecord(code), [code])
 
-  const [record, setRecord] = useState(storedRecord ?? sample ?? {})
+  const [record, setRecord] = useState(storedRecord ?? {})
   // 装备面板大小（%）：随档案保存，控制四件装备与词条合计的整体缩放（滑块上限 150）
   const panelScale = record.panelScale ?? 150
-  const [hasStored, setHasStored] = useState(Boolean(storedRecord))
+  const [hasStored, setHasStored] = useState(hasTrainingRecord(storedRecord))
   const [dirty, setDirty] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [savedAt, setSavedAt] = useState(storedRecord?.updatedAt ?? null)
   const [modules, setModules] = useState(DEFAULT_MODULES)
   const [artworkId, setArtworkId] = useState('default')
@@ -66,12 +73,13 @@ export default function CharacterPage() {
   const artworks = character?.artworks || []
   const artwork = artworks.find((item) => item.id === artworkId) || artworks[0] || null
 
-  // 切换角色：装入本机档案（无则用示例档案）
+  // 切换角色时只装入当前档案的真实记录。
   useEffect(() => {
     const stored = loadRecord(code)
-    const initial = stored ?? getTestProfile(code) ?? {}
+    const initial = stored ?? {}
     setRecord(initial)
-    setHasStored(Boolean(stored))
+    setSaveError('')
+    setHasStored(hasTrainingRecord(stored))
     setSavedAt(stored?.updatedAt ?? null)
     setDirty(false)
     const artworkInit = initial.artwork || {}
@@ -99,26 +107,28 @@ export default function CharacterPage() {
     setResearchState(getResearch())
   }), [])
 
-  // 自动保存（防抖 400ms）：只有真正录入过数据的角色才落库
-  useEffect(() => {
-    if (!dirty || Object.keys(record).length === 0) return undefined
-    const timer = setTimeout(() => {
-      const saved = saveRecord(code, cardProfile)
-      setSavedAt(saved.updatedAt)
-      setHasStored(true)
-      setDirty(false)
-    }, 400)
-    return () => clearTimeout(timer)
-  }, [dirty, code, cardProfile, record])
-
-  // 离开页面时的兜底保存：防抖窗口内点「返回」，改动也不丢
+  // 只更新已有养成记录的展示字段。空白角色可自由预览，不产生养成记录。
   const latestRef = useRef(null)
   useEffect(() => {
-    latestRef.current = { code, profile: cardProfile, dirty }
-  }, [code, cardProfile, dirty])
+    const pending = dirty && hasStored ? { code, profileId, artwork: cardProfile.artwork, panelScale } : null
+    latestRef.current = pending
+    if (!pending) return
+    const timer = setTimeout(() => {
+      try {
+        const saved = savePresentation(pending)
+        latestRef.current = null
+        if (saved) setSavedAt(saved.updatedAt)
+        setSaveError('')
+        setDirty(false)
+      } catch (error) { setSaveError(error.message) }
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [dirty, hasStored, code, profileId, cardProfile, panelScale])
+
   useEffect(() => () => {
-    const latest = latestRef.current
-    if (latest?.dirty && Object.keys(latest.profile || {}).length) saveRecord(latest.code, latest.profile)
+    if (!latestRef.current) return
+    try { savePresentation(latestRef.current) }
+    catch (error) { window.alert('立绘调整未保存。' + error.message) }
   }, [])
 
   // 预览自适应缩放（导出对象本身不缩放）
@@ -253,8 +263,6 @@ export default function CharacterPage() {
     }
   }
 
-  const hasRecord = Object.keys(record).length > 0
-
   // 分享到 BOT：把当前角色（含最新编辑）编码成 NKP2 分享码
   const openShare = () => {
     if (character.isCustom) return
@@ -276,11 +284,9 @@ export default function CharacterPage() {
       setSharing(false)
     }
   }
-  const dataState = hasStored
+  const dataState = saveError ? '立绘调整未保存。' + saveError : hasStored
     ? (dirty ? t('正在保存…') : (savedAt ? `${t('已保存到本机')} · ${formatTime(savedAt)}` : t('已保存到本机')))
-    : sample
-      ? t('示例数据（{label}）· 修改后自动保存到本机', { label: sample.label })
-      : t('暂无录入数据')
+    : '暂无录入数据 · 立绘调整仅用于本次预览和出图'
 
   return (
     <main className="page">
@@ -305,7 +311,7 @@ export default function CharacterPage() {
         </div>
         <div className="head-actions">
           <Link className="btn" to={`/data?code=${character.nameCode}`} state={{ from: 'character' }}>{t('编辑该角色数据')}</Link>
-          {character.isCustom ? <Link className="btn" to={`/custom-nikke/new?edit=${character.nameCode}`}>{t('编辑角色资料')}</Link> : <button type="button" className="btn" onClick={openShare} disabled={!hasRecord}>{t('分享到 BOT')}</button>}
+          {character.isCustom ? <Link className="btn" to={`/custom-nikke/new?edit=${character.nameCode}`}>{t('编辑角色资料')}</Link> : <button type="button" className="btn" onClick={openShare} disabled={!hasStored}>{t('分享到 BOT')}</button>}
           <button type="button" className="btn btn-primary" onClick={openExport}>{t('导出图片')}</button>
         </div>
       </div>
@@ -325,7 +331,7 @@ export default function CharacterPage() {
                 <CharacterCard
                     cardRef={cardRef}
                     character={character}
-                    profile={hasRecord ? cardProfile : null}
+                    profile={cardProfile}
                     synchroLevel={synchroLevel}
                     research={research}
                     artwork={artwork}
@@ -468,7 +474,7 @@ export default function CharacterPage() {
       <CardPreviewDialog open={previewOpen} onClose={() => setPreviewOpen(false)}>
         <CharacterCard
           character={character}
-          profile={hasRecord ? cardProfile : null}
+          profile={cardProfile}
           synchroLevel={synchroLevel}
           research={research}
           artwork={artwork}

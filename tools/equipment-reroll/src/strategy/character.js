@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Boundary for the pinned MIT character solver; no probability/solver changes.
-import { solveCharacter } from '../simulator/affix_4gear_solver.mjs'
-import { solve } from '../zbx/affix_solver.mjs'
-import { prepareSettings, checkBoard, encodeZbx, assertZbxResult, describeZbxAction } from './engine.js'
+import { solveFour, solveOptions } from '../zbx/solver.js'
+import { prepareSettings, STRATEGIES, encodeZbx, describeZbxAction } from './engine.js'
 
-export const CHARACTER_NOTE = '近似结果：zbx 角色级候选分配，不是联合 MDP，不保证全局最优。目标为四件装备的档位之和，不等同于 Workshop 的最低条数或合计百分比。'
+export const CHARACTER_NOTE = '多目标采用动态分配近似，比较不同分配和洗练顺序，不保证全局最优。初始分配会随洗后结果改变，各件独立期望不能相加。'
 
 export function prepareCharacter(input) {
-  if (input.scope !== 'character' || input.strategy !== 'zbx-keys') throw new Error('四装备增强模式必须使用自订秘钥策略')
+  if (input.scope !== 'character' || !Object.values(STRATEGIES).includes(input.strategy)) throw new Error('四装备动态规划需要有效的资源策略')
+  const stoneOnly = input.strategy === STRATEGIES.STONE
   if (!Array.isArray(input.equipments) || input.equipments.length !== 4) throw new Error('必须提供四件装备')
   if (!Array.isArray(input.characterTargets) || input.characterTargets.length < 1 || input.characterTargets.length > 6) throw new Error('zbx 四装备支持 1～6 个全部达成目标；不支持候选选 3、合并目标或 Workshop 全局条件')
   const targets = structuredClone(input.characterTargets)
@@ -16,46 +16,39 @@ export function prepareCharacter(input) {
   // Validate each independent target; a character can distribute six goals over
   // four gears, but no single gear may carry more than three. Do not feed the
   // character's complete goal list to the single-gear feasibility validator.
-  const targetSettings = targets.map(t => prepareSettings({...input, scope:'single', targetInput:[{stat:t.stat,tier:1,flagged:true}]}))
+  const targetSettings = targets.map(t => prepareSettings({...input, scope:'single',strategy:STRATEGIES.KEYS,p:stoneOnly ? 1 : input.p, targetInput:[{stat:t.stat,tier:1,flagged:true}]}))
   const settings = targetSettings[0]
   const current = input.equipments.map(e => {
     if (e.skipped) throw new Error('zbx 角色求解不支持“不跑”约束，请取消勾选或使用 Workshop')
-    checkBoard(e.initialInput, settings)
     return encodeZbx(e.initialInput, settings).current
   }).join('/')
   const target = targets.map((t,i) => encodeZbx(input.equipments[0].initialInput, {...targetSettings[i],targets:[{stat:t.stat,tier:t.totalTier}]}).target).join(',')
-  return {settings:{...settings,scope:'character',characterTargets:targets},current,target}
+  return {settings:{...settings,strategy:input.strategy,scope:'character',characterTargets:targets},current,target}
 }
 
 export function solveResourceCharacter(input, onProgress = () => {}, dependencies = {}) {
   const {settings,current,target} = prepareCharacter(input)
-  // The upstream character path explicitly asks for bandTier:false. Preserve the
-  // existing global-rule guard instead of silently accepting its averaged model.
-  if (settings.zbxRule === 'global') throw new Error('zbx 四装备新规则会使用档位平均近似，当前限制仍保留；本次无法计算。可明确切换旧规则或 Workshop。')
-  let calls = 0
-  const checkedSolve = (...args) => {
-    if (++calls > 32) throw new Error('四装备候选求解超过 32 次预算，本次无法完成；请降低目标。未切换其他算法。')
-    const raw = (dependencies.solve || solve)(...args)
-    assertZbxResult(raw, settings)
-    return raw
+  onProgress({text:'正在计算四件装备的最佳下一步…'})
+  const raw = solveFour(current,target,solveOptions(settings.p),progress =>
+    onProgress({...progress,text:progress.gear ? '动态分配 · 装备 '+progress.gear+'/4' : '正在比较候选分配…'}), dependencies)
+  const completed = raw.action === 'd0'
+  const progress = settings.characterTargets.map(t=>({
+    ...t, currentTier:input.equipments.reduce((sum,e)=>sum+(e.initialInput.find(r=>r.stat===t.stat)?.tier ?? 0),0),
+  }))
+  if (completed !== progress.every(t=>t.currentTier>=t.totalTier)) {
+    throw new Error('四件目标达成状态与实际阶数不符，本次结果不可使用')
   }
-  onProgress({text:'正在计算 zbx 四装备候选分配近似…'})
-  const raw = (dependencies.solveCharacter || solveCharacter)(current,target,{
-    epsilon:1e-9,maxIterations:10000,digits:6,p:settings.p,ruleVersion:settings.zbxRule,
-    exact:false,usePrecise:true,maxGlobalStates:24000,maxTransitionsPerAction:300000,
-    solve:checkedSolve,onProgress:p => onProgress({...p,text:p.gear ? `近似求解：装备 ${p.gear}/4` : '正在比较候选分配…'}),
-  })
-  assertZbxResult(raw, settings)
-  const alreadyMet=settings.characterTargets.every(t=>input.equipments.reduce((sum,e)=>sum+e.initialInput.filter(r=>r.stat===t.stat).reduce((n,r)=>n+r.tier,0),0)>=t.totalTier)
-  const completed=alreadyMet && raw.action==='d0' && Object.values(raw.expected).every(v=>v===0)
-  if (!completed && (raw.approx !== true || raw.graph?.mode !== 'decomposed')) throw new Error('角色求解路径与预期不符，本次结果不可使用')
-  return {settings,approx:!completed,note:completed?'当前四件装备已达成全部总档位目标，无需洗练；剩余资源为 0。':CHARACTER_NOTE,expected:raw.expected,graph:raw.graph,current,target,
+  const note = completed ? '当前四件装备已达成全部总档位目标，无需洗练；剩余资源为 0。'
+    : raw.approx ? CHARACTER_NOTE + (raw.groupedTiers ? '本次大型组合使用合并分档估算。' : '')
+    : '单目标按四件装备的实际阶数动态规划。可比较不同部位先洗一次的期望差异。'
+  return {settings,progress,approx:!!raw.approx,note,expected:raw.expected,graph:raw.graph,current,target,
+    action:raw.action,stoneOnlyAction:raw.stoneOnlyAction,detail:raw.detail,coverage:raw.coverage,
     gears:raw.gearActions.map(g => ({...g,nextAction:describeCharacterTokens(g.keyTokens),stoneAction:describeCharacterTokens(g.stoneTokens)}))}
 }
 
 export function describeCharacterTokens(tokens) {
   return (tokens || []).map(t => {
-    if (t === 'd0') return '该件子目标已完成，无需洗练'
+    if (t === 'd0') return '当前无需操作这件装备'
     const unlock = t.match(/^([1-4])u([1-3])$/)
     if (unlock) return `装备 ${unlock[1]}：免费解除 ${unlock[2]} 号位永久石头锁`
     const action = t.match(/^([1-4])(s[1-3]|S[1-3]|xg|sz)$/)

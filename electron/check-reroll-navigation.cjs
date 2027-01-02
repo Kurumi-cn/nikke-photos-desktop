@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 module.exports=async({window:win,frame,cacheRoot})=>{
  const web=win.webContents,js=s=>frame.executeJavaScript(s);
- win.show();win.focus();web.focus();
+ if(process.env.NIKKE_QA_HIDDEN!=='1'){win.show();win.focus();web.focus()}
  assert.equal(await js("!!document.querySelector('.expectation-outline')"),false);
  for(const width of [null,650,390]) {
   await web.executeJavaScript(`document.querySelector('#panel-equipment-reroll iframe').style.width=${JSON.stringify(width?width+'px':'100%')}`);await delay(120);

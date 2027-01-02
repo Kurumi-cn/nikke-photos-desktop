@@ -5,6 +5,12 @@ export const RECRUIT_KEY = recruitmentKeys.marian
 export const QUEEN = '19'
 export const SKY = '530'
 export const SCARLET_GODDEATH = '472'
+const DOROTHY_GODDESS = '474'
+
+export const recruitPortraitPath = id => id === DOROTHY_GODDESS
+  ? 'ui-assets/nikke/character-artwork/c474.webp'
+  : 'recruitment/result/portraits/' + id + '.webp'
+
 // 三期特殊招募的非 UP 名单与 11/19 常驻名单对照各自专栏逐人相同。
 export const pilgrimAndOverSpec = [
   '220 221 222 223 225 230 231 232 233 260 262 330 470 471 511 513 514', // 朝圣者
@@ -18,11 +24,11 @@ export const standardSsrByManufacturer = {
 const standardSSR = Object.values(standardSsrByManufacturer).flat()
 export const SR = ['10', '11', '12', '20', '60', '61', '120', '161', '291']
 export const R = ['300', '301', '302', '303', '304', '305', '306', '307', '308']
-export function pickupPools(featuredId, featuredRate, standardRate) {
+export function pickupPools(featuredId, featuredRate, standardRate, pilgrims = pilgrimAndOverSpec, regular = standardSSR) {
   return [
     { label: 'SSR · 当期 UP', percent: featuredRate, members: [featuredId] },
-    { label: '非 UP 朝圣者／超规格', percent: 0.5, members: pilgrimAndOverSpec },
-    { label: '普通 SSR', percent: standardRate, members: standardSSR },
+    { label: '非 UP 朝圣者／超规格', percent: 0.5, members: pilgrims },
+    { label: '普通 SSR', percent: standardRate, members: regular },
     { label: 'SR', percent: 43, members: SR },
     { label: 'R', percent: 53, members: R },
   ]
@@ -31,6 +37,12 @@ const anniversaryRates = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRHwNz
 const anniversaryNotice = 'https://nikke.hotcool.tw/News_detail-237'
 export const marianQueenPools = pickupPools(QUEEN, 1, 2.5)
 export const specialRecruitBanners = {
+  dorothy: {
+    id: 'dorothy', key: recruitmentKeys.dorothy, name: '桃乐丝：女神', featuredId: DOROTHY_GODDESS,
+    // 新年公告只列出 SSR 总率和 UP 率。非 UP 候选沿用本地常驻模拟名单。
+    pools: pickupPools(DOROTHY_GODDESS, 1, 2.5, [...pilgrimAndOverSpec, QUEEN, SCARLET_GODDEATH], [...standardSSR, SKY]),
+    dailyFree: false, hasRecruitBenefits: false, noticeUrl: 'https://nikke.hotcool.tw/News_detail-255',
+  },
   marian: {
     id: 'marian', key: RECRUIT_KEY, name: '玛丽安：女王', featuredId: QUEEN, pools: marianQueenPools,
     dailyFree: true, hasRecruitBenefits: true, ratesUrl: anniversaryRates, noticeUrl: anniversaryNotice,
@@ -47,7 +59,7 @@ export const specialRecruitBanners = {
   },
 }
 const offBannerIds = new Set([...pilgrimAndOverSpec, ...standardSSR, ...SR, ...R])
-const ssrIds = new Set([QUEEN, ...pilgrimAndOverSpec, ...standardSSR, SKY, SCARLET_GODDEATH, ...collabSsrIds])
+const ssrIds = new Set([...Object.values(specialRecruitBanners).map(banner => banner.featuredId), ...pilgrimAndOverSpec, ...standardSSR, ...collabSsrIds])
 export const isRecruitSSR = id => ssrIds.has(id)
 const duplicateRewards = new Map([
   ...[...ssrIds].map(id => [id, { maxCopies: 11, labels: 6000 }]),
@@ -72,7 +84,7 @@ export function recruitDay(time = Date.now()) {
 export const emptyRecord = () => ({
   pulls: 0, free: 0, ssr: 0, featured: 0, redeemed: 0, vouchersSpent: 0, carriedGold: 0, lastFreeDay: '', copies: {},
 })
-// 每池可为负值，例如用另外两池赚到的金票在本池兑换。
+// 每池可为负值，例如用其他池赚到的金票在本池兑换。
 export const mileage = record => (record.carriedGold ?? 0) + record.pulls - record.free - 200 * record.redeemed
 
 export function summarizeRecruitSSR(record, banner = specialRecruitBanners.marian) {
@@ -111,7 +123,9 @@ export function readRecord(storage, banner = specialRecruitBanners.marian) {
     // 旧记录只保存过 UP 角色的总数。
     record.copies = featuredCopies ? { [featuredId]: featuredCopies } : {}
   } else if (!record.copies || typeof record.copies !== 'object' || Array.isArray(record.copies)
-    || Object.entries(record.copies).some(([id, count]) => (!offBannerIds.has(id) && !(collab ? collabSsrIds.has(id) : id === featuredId))
+    || Object.entries(record.copies).some(([id, count]) => !(collab
+      ? offBannerIds.has(id) || collabSsrIds.has(id)
+      : banner.pools.some(group => group.members.includes(id)))
       || !Number.isSafeInteger(count) || count < 1)
     || (!collab && (record.copies[featuredId] ?? 0) !== featuredCopies)
     || totalCopies(record.copies) > record.pulls + record.redeemed) {

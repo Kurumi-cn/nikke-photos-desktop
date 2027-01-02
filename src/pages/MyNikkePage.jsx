@@ -140,7 +140,7 @@ export default function MyNikkePage() {
       <div className="page-head">
         <div>
           <h1>{t('我的妮姬')}</h1>
-          <div className="desc">{t('「{name}」中四件装备均有词条的角色，点击头像进入角色详情', { name: profile.name })}</div>
+          <div className="desc">{t('「{name}」中四件装备均有有效词条的角色，点击头像进入角色详情', { name: profile.name })}</div>
         </div>
         <div className="count">
           <Link to="/data">{t('已录入')} <strong>{recordCount}</strong> {t('名')}</Link>

@@ -1,8 +1,6 @@
 // BlaBlaLink 账号数据在本弹窗确认，档案和 Workshop 图鉴交给 ProfileImportFlow。
 //
-// 入口放在「存档管理」页而不是「数据录入」页：导入会新建存档并切换当前存档，
-// 这是存档级操作；而数据录入页的状态是挂载时读一次的、没订阅存档变更，
-// 在那里做导入会让页面状态与当前存档错位（改一格就会把旧存档的记录写进新存档）。
+import { ImportSummary } from './ImportDialog.jsx'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import BlablaAccountImport from './BlablaAccountImport.jsx'
@@ -19,7 +17,6 @@ import {
   savePublicRoster,
   listProfiles,
   nextProfileName,
-  setCurrentProfile,
 } from '../lib/profileStore.js'
 import { assetUrl } from '../lib/roster.js'
 import '../styles/accountImport.css'
@@ -43,13 +40,15 @@ const uniqueProfileName = (base, taken) => {
  * @param initial          拖放场景下已解析好的账号数据，非空时直接进确认态
  * @param onProfileParsed  读到档案类文件时交出 parseProfile 产物，由调用方打开 ProfileImportFlow
  */
-export default function AccountImportDialog({ onClose, initial = null, onProfileParsed }) {
+export default function AccountImportDialog({ onClose, initial = null, onProfileParsed, onImported }) {
   const fileRef = useRef(null)
   const [dragActive, setDragActive] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(initial)
   const [name, setName] = useState(() => (initial ? initial.parsed.name || nextProfileName() : ''))
   const [synchro, setSynchro] = useState(() => initial?.parsed?.synchroLevel ?? null)
+  const [levelEdited, setLevelEdited] = useState(false)
+  const [levelValid, setLevelValid] = useState(true)
   const [pending, setPending] = useState(null)
   const [done, setDone] = useState(null)
 
@@ -59,6 +58,7 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
     setError('')
     setResult(parsed)
     setName(parsed.bound?.name || parsed.parsed.name || nextProfileName())
+    setLevelEdited(false)
     setSynchro(parsed.parsed.synchroLevel)
   }
 
@@ -82,8 +82,10 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
   }
 
   /** 落库：两个分支都要保证「导入完就是当前存档」 */
+  const parsed = result && { ...result.parsed, name: trimmedName, synchroLevel: synchro,
+    suppliedLevels: { research: result.report.suppliedResearch ?? result.parsed.research,
+      synchroLevel: levelEdited || !result.report.synchroFallback ? synchro : null } }
   const commit = () => {
-    const parsed = { ...result.parsed, name: trimmedName, synchroLevel: synchro }
     try {
       if (result.sourceUrl) {
         const applied = savePublicRoster({ ...parsed, name: result.bound ? trimmedName : newName }, {
@@ -92,15 +94,14 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
         setDone({ profileName: applied.profile.name, imported: applied.imported, unknown: applied.unknown,
           fully: fullyRecordedCodes(applied.profile.id).length, overwritten: Boolean(result.bound) })
       } else if (pending.mode === 'overwrite') {
-        const applied = importIntoProfile(pending.id, parsed)
-        // importIntoProfile 只替换角色数据，不会把那个存档切为当前存档
-        setCurrentProfile(pending.id)
+        const applied = importIntoProfile(pending.id, parsed, { activate: true })
         setDone({ profileName: pending.name, imported: applied.imported, unknown: applied.unknown, fully: fullyRecordedCodes(pending.id).length, overwritten: true })
       } else {
         const applied = importAsNewProfile(parsed, { name: newName, synchroLevel: synchro })
         setDone({ profileName: applied.profile.name, imported: applied.imported, unknown: applied.unknown, fully: fullyRecordedCodes(applied.profile.id).length, overwritten: false })
       }
       setPending(null)
+      onImported?.()
     } catch (problem) {
       setPending(null)
       setError(String(problem?.message || problem))
@@ -138,7 +139,7 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
                 </>
               ) : null}
               <p className="import-hint">
-                {t('其中 {count} 名角色的四件装备均有词条，计入「已完善」。在「数据录入」可查看所有已写入的角色。', { count: done.fully })}
+                {t('其中 {count} 名角色的四件装备均有有效词条，计入「已完善」。在「数据录入」可查看所有已写入的角色。', { count: done.fully })}
               </p>
             </>
           ) : result ? (
@@ -156,9 +157,9 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
               </div>
               <NumField
                 label="同步器等级"
-                rangeKey="synchro"
+                rangeKey="synchro" restoreEmpty onValidityChange={setLevelValid}
                 value={synchro}
-                onChange={setSynchro}
+                onChange={value => { setLevelEdited(true); setSynchro(value) }}
                 hint="存档级：全体妮姬共用"
               />
 
@@ -242,6 +243,7 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
                 <button
                   type="button"
                   className="btn"
+                  disabled={!levelValid}
                   onClick={() => setPending({ mode: 'overwrite', id: sameNameProfile.id, name: sameNameProfile.name })}
                 >
                   {t('覆盖「{name}」存档', { name: sameNameProfile.name })}
@@ -250,7 +252,7 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!trimmedName}
+                disabled={!trimmedName || !levelValid}
                 title={trimmedName ? '' : t('存档名不能为空')}
                 onClick={() => setPending({ mode: result.bound ? 'update' : 'new' })}
               >
@@ -266,14 +268,15 @@ export default function AccountImportDialog({ onClose, initial = null, onProfile
       {pending ? (
         <ConfirmDialog
           title={result.bound ? '更新绑定存档？' : pending.mode === 'overwrite' ? '覆盖这个存档？' : '新建存档并导入？'}
-          danger={pending.mode === 'overwrite'}
+          danger={pending.mode !== 'new'}
           confirmText={result.bound ? '确认更新' : pending.mode === 'overwrite' ? '覆盖' : '新建并导入'}
           message={result.bound ? (
-            <p className="dlg-text">将用区服 {result.meta.areaId} 的公开数据替换「{result.bound.name}」中 {result.parsed.count} 名角色的记录，含手动录入的内容。保留自定义角色和模板，更新前自动备份一次。</p>
+            <>
+              <p className="dlg-text">区服 {result.meta.areaId} 的公开数据会覆盖手动录入的同名角色记录。保留自定义角色和模板，更新前自动备份一次。</p>
+              <ImportSummary target={result.bound} parsed={parsed} keepMissing />
+            </>
           ) : pending.mode === 'overwrite' ? (
-            <p className="dlg-text">
-              {t('将用导入的数据替换存档「')}<strong>{pending.name}</strong>{t('」的角色数据：该存档里')}<b>{t('其他角色的记录会被清掉')}</b>{t('，只保留这次导入的 {count} 个角色；存档名与备注不变。此操作无法撤销。', { count: result?.parsed.count })}
-            </p>
+            <ImportSummary target={profiles.find(p => p.id === pending.id)} parsed={parsed} />
           ) : (
             <p className="dlg-text">
               {t('将新建存档「')}<strong>{newName}</strong>{t('」（同步器等级 {level}）并切换为当前存档，写入 {count} 个角色。原有存档不受影响。', { level: synchro, count: result?.parsed.count })}

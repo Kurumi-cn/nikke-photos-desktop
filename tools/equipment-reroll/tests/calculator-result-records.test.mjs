@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   listRunRecords,
+  recordRuleLabel,
   normalizeRunRecordStore,
   sortRunRecords,
   upsertRunRecord,
@@ -33,6 +34,20 @@ test("each character keeps only its latest successful run", () => {
   assert.equal(Object.keys(store.entries).length, 2);
   assert.equal(store.entries["account::cinderella"].totalExpectedCost, 42);
   assert.deepEqual(listRunRecords(store).map(record => record.characterName), ["灰姑娘", "爱丽丝"]);
+});
+
+test("新规首次重算保留同名旧结果和原规则，后续仅替换新结果", () => {
+  const key = "manual-four-equipment::temporary";
+  const legacy = { characterKey:key, calculationRule:"cn-legacy", resultText:"历史值", savedAt:1 };
+  const modern = { ...legacy, calculationRule:"global-current", resultText:"本轮", savedAt:2 };
+  const previous = upsertRunRecord(null, legacy);
+  const current = upsertRunRecord(upsertRunRecord(previous, modern), {...modern, resultText:"更新值", savedAt:3});
+  assert.deepEqual(listRunRecords(current).map(record => [recordRuleLabel(record),record.resultText]), [
+    ["新规则","更新值"],["旧规则","历史值"],
+  ]);
+  assert.equal(previous.entries[key].resultText, "历史值");
+  assert.equal(current.entries[key].resultText, "更新值");
+  assert.equal(recordRuleLabel({}), "规则未记录");
 });
 
 test("malformed saved entries are ignored", () => {

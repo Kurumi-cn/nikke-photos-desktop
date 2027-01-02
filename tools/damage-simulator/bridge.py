@@ -24,7 +24,7 @@ def main():
         result = sim.execute(run)
         out = sim.payload(run, result)
         analysis = analyze_team(result)
-    out['evaluator'] = {'repo':'Jgaram/nikke-calc', 'commit':'0b36225a8d647e70c2191b176e46c555d1810302', 'dirty':False}
+    out['evaluator'] = {'repo':'Jgaram/nikke-calc', 'commit':'bb6631eb2bd67bfe6ddf11b62770ab418a2f884a', 'dirty':False}
     seconds = max(1, math.ceil(result.duration))
     buckets = {name:[0]*(seconds+1) for name in run.members}
     for hit in result.hits:

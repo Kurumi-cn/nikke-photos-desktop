@@ -224,7 +224,7 @@ const buildNotices = (report, synchroLevel) => {
   if (report.favoriteMismatch > 0) notices.push(t('有 {count} 个角色账号里显示是 SSR 珍藏品，但本工具图鉴里不是珍藏品角色', { count: report.favoriteMismatch }))
   if (report.positionConflicts > 0) notices.push(t('同一位置出现多条词条，已取首条：{count} 处', { count: report.positionConflicts }))
   if (report.valueMismatch > 0) notices.push(t('词条数值与游戏显示不一致（已按本工具档位表为准）：{count} 处', { count: report.valueMismatch }))
-  if (report.synchroFallback) notices.push(t('没有取到可用的同步器等级，已预填 {level}，请自行确认', { level: synchroLevel }))
+  if (report.synchroFallback) notices.push(t('来源缺少有效的同步器等级。新建时预填 {level}，覆盖时未手动修改则保留原档等级。', { level: synchroLevel }))
   if (report.nameTruncated) notices.push(t('游戏昵称超过 {max} 字，存档名已截断', { max: NAME_MAX }))
   for (const [label, count] of Object.entries(report.fieldIssues)) {
     notices.push(t('{label}：{count} 处缺失或越界，已留空', { label: tData(label), count }))
@@ -296,11 +296,12 @@ export const parseAccountData = (raw, previousProfile) => {
   }
 
   // 职业、企业沿用默认值 1；通用研究不设默认值。
+  const suppliedResearch = { class: {}, corporation: {} }
   const research = previousProfile ? structuredClone(previousProfile.research) : defaultResearch()
   for (const item of Array.isArray(raw.researches) ? raw.researches : []) {
     if (Number(item?.tid) === 1001) {
       const common = optionalNumber(item.lv)
-      if (isInRange('research', common)) research.common = common
+      if (isInRange('research', common)) research.common = suppliedResearch.common = common
       else if (common != null && common !== '') noteIssue(report, '通用研究等级')
       continue
     }
@@ -308,7 +309,7 @@ export const parseAccountData = (raw, previousProfile) => {
     if (!target) continue
     const level = asInt(item?.lv)
     if (level === null || !isInRange('research', level)) continue
-    research[target[0]][target[1]] = level
+    research[target[0]][target[1]] = suppliedResearch[target[0]][target[1]] = level
   }
 
   // 同步器等级：拿不到就预填最小值，交给确认弹窗让用户改
@@ -316,6 +317,7 @@ export const parseAccountData = (raw, previousProfile) => {
   const synchroReady = rawSynchro !== null && isInRange('synchro', rawSynchro)
   const synchroLevel = synchroReady ? rawSynchro : (previousProfile?.synchroLevel ?? FIELD_RANGES.synchro.min)
   report.synchroFallback = !synchroReady
+  report.suppliedResearch = suppliedResearch
 
   const { name, truncated } = sanitizeProfileName(raw.profileName)
   report.nameTruncated = truncated

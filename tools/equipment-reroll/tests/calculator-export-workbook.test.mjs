@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import test from "node:test";
+import ExcelJS from "exceljs";
+import { listRunRecords, upsertRunRecord } from "../src/calculator/resultRecords.js";
 import assert from "node:assert/strict";
 import {
   buildEquipmentComparisonRows,
@@ -58,4 +60,23 @@ test("export workbook contains total, character blocks, comparisons and advice",
   assert.equal(sheet.getCell("D8").fill.fgColor.argb, "FFFFEBEE");
   assert.equal(sheet.getCell("A9").value, "最优建议");
   assert.equal(sheet.getCell("B9").value, "全不锁，洗词条名称");
+});
+
+
+test("Excel 同时保留新旧规则小计，当前总计不重复计算历史值", async () => {
+  const initial = { characterKey:"manual", characterName:"四件", mode:"global", savedAt:1,
+    calculationRule:"cn-legacy", totalExpectedCost:25 };
+  const store = upsertRunRecord(upsertRunRecord(null, initial), {
+    ...initial, savedAt:2, calculationRule:"global-current", totalExpectedCost:22.078125,
+  });
+  const workbook = createRunRecordsWorkbook(listRunRecords(store));
+  const roundTrip = new ExcelJS.Workbook();
+  await roundTrip.xlsx.load(await workbook.xlsx.writeBuffer());
+  const sheet = roundTrip.getWorksheet("洗词条结果");
+  assert.match(sheet.getCell("A4").value, /新规则/);
+  assert.match(sheet.getCell("A7").value, /旧规则/);
+  assert.equal(sheet.getCell("E7").value, 25);
+  assert.equal(sheet.getCell("C2").value.result, 22.078125);
+  assert.equal(sheet.getCell("C2").value.formula, "SUM(E4)");
+  assert.match(sheet.getCell("D7").value, /不计入/);
 });

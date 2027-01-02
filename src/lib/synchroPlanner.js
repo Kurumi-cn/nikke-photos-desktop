@@ -1,12 +1,7 @@
-import { STORAGE_KEY, plannerInventoryKey } from './plannerStorage.js'
+import { STORAGE_KEY, plannerInventoryKey, HOURS, RESOURCES, emptyPlanner, decodePlanner, privateInventory } from './plannerStorage.js'
+export { HOURS, RESOURCES, emptyPlanner, decodePlanner }
 import outpost from '../../tools/core-dust/public/json/outpost.json' with { type: 'json' }
 
-export const HOURS = [24, 12, 8, 4, 2, 1]
-export const RESOURCES = [
-  { id: 'credit', name: '信用点', field: 'credit', color: '#c78a10' },
-  { id: 'battle', name: '战斗数据辑', field: 'battle_data_set', color: '#1687c4' },
-  { id: 'core', name: '芯尘', field: 'core_dust', color: '#dc467d' },
-]
 export const MAX_LEVEL = 1000
 
 // Prydwen 的分段按“升到的等级”查表；800+ 在此只计算至 1000。
@@ -35,33 +30,6 @@ export function baseRates(level, academy = true) {
   const row = outpost.outpost.find(item => item.level === level)
   if (!row) throw Error('基地等级须在 1～800 级之间。')
   return RESOURCES.map(resource => parseQuantity(row[resource.field + (academy ? '_mul' : '')]))
-}
-
-export function emptyPlanner() {
-  return { current: '200', target: '201', base: '1', academy: true, customRates: false,
-    rates: ['0', '0', '0'], cash: ['0', '0', '0'], boxes: RESOURCES.map(() => HOURS.map(() => '0')),
-    monthly: '0', choice: '0', reserve: true }
-}
-
-export function decodePlanner(text) {
-  return validatePlanner(JSON.parse(text))
-}
-
-function validatePlanner(value) {
-  const template = emptyPlanner()
-  if (!value || Object.keys(template).some(key => typeof value[key] !== typeof template[key]) ||
-    ![value.rates, value.cash].every(row => Array.isArray(row) && row.length === 3 && row.every(cell => typeof cell === 'string')) ||
-    !Array.isArray(value.boxes) || value.boxes.length !== 3 || !value.boxes.every(row => Array.isArray(row) && row.length === 6 && row.every(cell => typeof cell === 'string'))) throw Error('升级规划草稿格式无效。')
-  return value
-}
-
-function privateInventory(id) {
-  const text = localStorage.getItem(plannerInventoryKey(id))
-  if (text === null) return null
-  const inventory = JSON.parse(text)
-  if (typeof inventory?.independent !== 'boolean') throw Error('独立库存设置无效。')
-  validatePlanner(inventory.form)
-  return inventory
 }
 
 export function readPlannerDraft(id) {

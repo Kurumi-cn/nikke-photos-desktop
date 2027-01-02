@@ -12,13 +12,13 @@ const BACKUP_LIMIT = 256 * 1024 * 1024
 const categories = [
   {
     id: 'profiles', title: '全部档案与录入模板',
-    description: '包含每个档案的角色养成、装备、同步器、研究所、备注和录入模板。',
+    description: '包含角色养成、装备、同步器、研究、备注、模板、角色收藏和独立资源库存。公共库存、招募记录和账号绑定不在此备份中。',
     restoreDescription: '为备份中的每个档案新建副本，同名档案可并存。请先恢复自定义角色库，再恢复包含自定义角色的档案。',
     exportData: exportProfilesBackup,
     preview: file => {
       const profiles = prepareProfilesBackup(file)
       const skipped = profiles.reduce((count, profile) => count + profile.unknown.length, 0)
-      return `${profiles.length} 个档案，${profiles.reduce((count, profile) => count + Object.keys(profile.characters).length, 0)} 条角色记录。${skipped ? `将跳过 ${skipped} 条未知角色记录。` : ''}\n${profiles.map(profile => profile.name).join('、')}`
+      return `${profiles.reduce((n, p) => n + p.favorites.length, 0)} 个收藏，${profiles.filter(p => p.inventory).length} 份独立库存。\n${profiles.length} 个档案，${profiles.reduce((count, profile) => count + Object.keys(profile.characters).length, 0)} 条角色记录。${skipped ? `将跳过 ${skipped} 条未知角色记录。` : ''}\n${profiles.map(profile => profile.name).join('、')}`
     },
     restore: restoreProfilesBackup,
   },
@@ -88,7 +88,7 @@ export default function BackupPage() {
       anchor.download = `NIKKE-${category.title}-${new Date().toISOString().slice(0, 10)}.json`
       anchor.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice(`${category.title}备份已生成，请保留下载的JSON文件。`)
+      setNotice(`${category.title}已发起下载，请确认 JSON 文件已保存再离开。`)
     })
   }
 

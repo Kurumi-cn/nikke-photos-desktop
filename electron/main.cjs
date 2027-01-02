@@ -141,6 +141,22 @@ app.whenReady().then(async () => {
     fs.writeFileSync(filePath,content,'utf8');return {canceled:false};
   });
   mainWindow = new BrowserWindow({width:1440,height:960,minWidth:1000,minHeight:700,show:!smoke&&process.env.NIKKE_QA_HIDDEN!=='1',title:'NIKKE Photos',icon:path.join(project,'dist','favicon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:!smoke,offscreen:smoke && !srCollectionCheck && !rerollStrategyCheck && !workspaceUiCheck && !sourcePickerCheck && !customNikkeCheck && !rerollImportCheck}});
+  // Electron 的内容区尺寸已换算为 Windows 逻辑像素，不再乘显示器 DPI。
+  // 仅在宽高都足够时放大，避免分屏和超宽屏挤占垂直空间。
+  let windowScale = 1;
+  function updateWindowScale() {
+    const [width, height] = mainWindow.getContentSize();
+    const ratio = Math.min(width / 1920, height / 1024);
+    const next = Math.max(1, Math.min(1.75, Math.round((1 + (ratio - 1) * 0.75) * 100) / 100));
+    if (next === windowScale) return;
+    windowScale = next;
+    mainWindow.webContents.send('ui-window-scale', windowScale);
+  }
+  mainWindow.on('resize', updateWindowScale);
+  mainWindow.webContents.on('did-finish-load', () => {
+    windowScale = 1;
+    updateWindowScale();
+  });
   const {createStoryReader, registerStoryReader} = require('./story-reader.cjs');
   const {createOfficialCdk, registerOfficialCdk} = require('./official-cdk.cjs');
   const officialCdk = createOfficialCdk({window:mainWindow, onState:state => {

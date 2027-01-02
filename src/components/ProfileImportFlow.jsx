@@ -26,10 +26,7 @@ export default function ProfileImportFlow({ parsed, onDone, onClose }) {
   const overwrite = (id) => {
     try {
       const target = listProfiles().find((item) => item.id === id)
-      // 导入文件里不含同步器等级时（如 Workshop 图鉴导入）保留目标存档的原值，不要把它清掉；
-      // 档案 JSON / 账号数据都带同步器等级，走原样覆盖
-      const payload = parsed.synchroLevel == null && target ? { ...parsed, synchroLevel: target.synchroLevel } : parsed
-      onDone(importIntoProfile(id, payload), t('「{name}」', { name: target?.name || t('存档') }))
+      onDone(importIntoProfile(id, parsed), t('「{name}」', { name: target?.name || t('存档') }))
     } catch (problem) {
       setError(t('导入失败：{message}', { message: problem?.message || problem }))
     }

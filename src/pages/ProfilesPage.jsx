@@ -283,7 +283,7 @@ export default function ProfilesPage() {
               <button
                 type="button"
                 className="btn btn-sm"
-                title={t('查看四件装备均有词条的角色')}
+                title={t('查看四件装备均有有效词条的角色')}
                 onClick={() => patchView({ openProfileId: profile.id, pageScroll: window.scrollY })}
               >
                 {t('角色一览')}

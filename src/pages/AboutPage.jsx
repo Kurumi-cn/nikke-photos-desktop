@@ -75,7 +75,7 @@ export default function AboutPage() {
       <article className="about-item"><h3>编队伤害模拟 <span>MIT</span></h3>
         <p>使用 Jgaram 的 nikke-calc Python 计算核心，固定上游源码保持原样。简体中文编队界面、档案快照导入与本地计算桥由本项目实现；新角色及机制跟随上游。Copyright © 2026 Jgaram。</p>
         <p>界面操作结构参考 DILDORO；未使用其未公开的服务端计算实现。独立 Python 3.12.10 仅用于本地伤害计算。</p>
-        <Source>https://github.com/Jgaram/nikke-calc<br/>固定提交：0b36225a8d647e70c2191b176e46c555d1810302<br/>交互参考：https://dildoro.com/</Source>
+        <Source>https://github.com/Jgaram/nikke-calc<br/>固定提交：bb6631eb2bd67bfe6ddf11b62770ab418a2f884a<br/>交互参考：https://dildoro.com/</Source>
         <Document title="伤害计算核心 MIT 许可" file="about/damage-simulator-MIT.txt"/>
         <Document title="核心来源与桌面适配说明" file="about/damage-simulator-source.txt"/>
         <Document title="独立计算 Python 许可" file="about/damage-python-LICENSE.txt"/>
@@ -90,7 +90,7 @@ export default function AboutPage() {
         <Document title="MIT 许可全文" file="about/zbx-MIT.txt"/>
       </article>
       <article className="about-item"><h3>洗词条计算器与装备 OCR <span>GPL-3.0-or-later</span></h3>
-        <p>计算器基于 ChrisLu7899 的 NIKKE Workshop 1.0.15；装备 OCR 的部分定位、模板和判定模块也复用了该项目。桌面版适配独立界面、本地存储、角色装备快照与计算策略，保留原作者和源码版权标头。</p>
+        <p>计算器基于 ChrisLu7899 的 NIKKE Workshop 1.0.15；装备 OCR 的部分定位、模板和判定模块也复用了该项目。桌面版增加了首次改造固定 11 阶、结果预览和资源积攒估算，保留原作者和源码版权标头。</p>
         <Source>https://github.com/ChrisLu7899/NIKKE-Workshop<br/>固定提交：24b52299b23098cb6f816a5a3308daa8b2058388</Source>
         <Document title="GPL 许可全文" file="about/workshop-GPL.txt"/>
         <Document title="洗词条组件来源与修改记录" file="tools/equipment-reroll/SOURCE-NOTICE.txt"/>
@@ -98,8 +98,8 @@ export default function AboutPage() {
         <a className="about-download" href={local('about/equipment-reroll-source.zip')} download>下载洗词条组件源码（含构建说明）</a>
       </article>
       <article className="about-item"><h3>秘钥策略与装备洗练模拟器 <span>MIT / GPL-3.0-or-later</span></h3>
-        <p>复用阿卡（zbxzbx98）的秘钥求解器、模拟器、四装备求解器及档位范围。原始组件保留 MIT 许可，桌面集成适配沿用 GPL-3.0-or-later。Copyright © 2024 zbxzbx98。</p>
-        <Source>https://github.com/zbxzbx98/zbxzbx98.github.io<br/>固定提交：4a2d9a5219919c3b88b7c1f9eff85ad8424e1d6b</Source>
+        <p>复用阿卡（zbxzbx98）的单件求解器、四件动态规划与分配算法、洗练模拟器及档位范围。参考日产也来自该项目。原始组件保留 MIT 许可，桌面集成适配沿用 GPL-3.0-or-later。Copyright © 2024 zbxzbx98。</p>
+        <Source>https://github.com/zbxzbx98/zbxzbx98.github.io<br/>洗练计算与分配：074d22e79ec28a129e9d28d92d662c0788892a0e<br/>模拟器界面与手动洗练基础：4a2d9a5219919c3b88b7c1f9eff85ad8424e1d6b</Source>
         <Document title="zbx 原始组件许可全文" file="tools/equipment-reroll/ZBX-LICENSE.txt"/>
       </article>
       <article className="about-item"><h3>收藏品强化规划器 <span>MIT</span></h3>
@@ -135,10 +135,13 @@ export default function AboutPage() {
       <p>游戏头像、立绘、图标、音效、名称与商标属于 SHIFT UP、PROXIMA BETA 及相关权利人。代码的开源许可不自动覆盖这些素材；公开可访问或用户提供的文件不等于取得公开再分发许可。</p>
       <p>按钮点击、洗练结果提示及效果变更的音效取自国服游戏客户端，相关权利归原权利人所有，公开再分发许可待核实。</p>
       <p>蓝色点击特效使用国际服客户端的通用点击图集 fx_touch_point_atlas，按 UITouchEffect 的粒子大小、发射时间和材质混合方式在桌面端播放。</p>
-      <p>特殊招募使用国际服客户端中玛丽安：女王、思凯、红莲：弑神各自的展示影片，以及国服客户端的通用招募素材及原声。闸门、企业转场、角色登场和结果揭晓按客户端动画时间线重建。</p>
+      <p>特殊招募使用国际服客户端中玛丽安：女王、思凯、红莲：弑神、桃乐丝：女神各自的展示影片，以及国服客户端的通用招募素材及原声。桃乐丝：女神的封面取自该池影片，结算卡使用 BlaBlaLink 的透明角色立绘。</p>
+      <p>升降机、多层闸门、企业转场、角色登场和结算翻牌的时序参考国际服客户端 GachaOpening、GachaPlay 动画时间线及游戏实录。逐张揭晓的提示音取自国际服客户端的 gacha_slot。桌面端以 CSS 和 JavaScript 实现交互和光效。</p>
       <p>思凯池的角色名条、单抽与十连按钮，以及红莲池的招募界面，参照当期游戏实录。</p>
       <Source>https://www.youtube.com/watch?v=AwAwkYmSE3A&amp;t=3160s<br/>https://www.bilibili.com/video/BV1oPs26pEJW/?t=41.5</Source>
-      <p>玛丽安、红莲和思凯各期 145 名角色的概率分别核对国际服 2026 年 10 月 29 日及 11 月 19 日的公示。三个特殊池与联动自选池共用黄金积分券，抽获和兑换记录按池保存。</p>
+      <p>玛丽安、红莲和思凯各期 145 名角色的概率分别核对国际服 2026 年 10 月 29 日及 11 月 19 日的公示。四个特殊池与联动自选池共用黄金积分券，抽获和兑换记录按池保存。</p>
+      <p>桃乐丝：女神的 UP 概率 1%、SSR 总概率 4% 和 200 张黄金积分券兑换规则依据国际服新年公告。非 UP 角色采用本地常驻模拟名单，分组沿用朝圣者池的模拟规则。</p>
+      <Source>{specialRecruitBanners.dorothy.noticeUrl}</Source>
       <p>联动自选是本地模拟规则。玩家从本期群像中选择一名联动 SSR 作为 2% UP。其余角色沿用思凯池的非 UP 名单与分组概率。</p>
       <p>结算使用游戏通用结算图集和 SkyXMoon/NikkeAssets 收录的角色半身像。招募配乐为 Cosmograph 的《ShowCase》。升降机与等待拉锁共用游戏版 Menu Gacha Default 的开头，开门演出中切换至 Menu Gacha Open，翻牌时切入 Default 约 1 分 02 秒处，与玛丽安当期实录对应。</p>
       <Source>https://github.com/SkyXMoon/NikkeAssets<br/>https://www.youtube.com/watch?v=hMOFSz6MOes<br/>https://downloads.khinsider.com/game-soundtracks/album/goddess-of-victory-nikke-android-ios-mobile-gamerip-2022<br/>https://www.bilibili.com/video/BV1oPs26pEJW/?t=320</Source>
@@ -151,6 +154,7 @@ export default function AboutPage() {
       <Source>https://trees.gamemeca.com/amp/view.php?gid=1782927<br/>https://lootandwaifus.com/tooltips/nikke/recruit-voucher.webp<br/>https://lootandwaifus.com/tooltips/nikke/silver-mileage-ticket.webp</Source>
       <Document title="思凯角色资料与图片来源（BlaBlaLink）" file="asset-notices/sky.json"/>
       <Document title="布蕾德：圣诞蛋糕、基里：眼花鲁道夫资料与图片来源（BlaBlaLink）" file="asset-notices/winter-2026.json"/>
+      <Document title="桃乐丝：女神资料与图片来源（BlaBlaLink）" file="asset-notices/dorothy-goddess.json"/>
     </section>
   </main>
 }

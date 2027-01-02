@@ -20,7 +20,7 @@ export const parseNumber = (raw) => {
   return Number.isFinite(number) ? number : null
 }
 
-export default function NumField({ label, value, onChange, rangeKey, hint, onValidityChange }) {
+export default function NumField({ label, value, onChange, rangeKey, hint, onValidityChange, restoreEmpty = false }) {
   const range = FIELD_RANGES[rangeKey]
   const [draft, setDraft] = useState(toInput(value))
   const [message, setMessage] = useState('')
@@ -44,7 +44,7 @@ export default function NumField({ label, value, onChange, rangeKey, hint, onVal
     }
     if (isEmptyValue(raw)) {
       report('')
-      onChange(null)
+      if (!restoreEmpty) onChange(null)
       return
     }
     const next = parseNumber(raw)
@@ -77,7 +77,10 @@ export default function NumField({ label, value, onChange, rangeKey, hint, onVal
         placeholder={rangeText(rangeKey)}
         aria-invalid={message ? 'true' : undefined}
         onFocus={() => { focusedRef.current = true }}
-        onBlur={() => { focusedRef.current = false }}
+        onBlur={() => {
+          focusedRef.current = false
+          if (restoreEmpty && isEmptyValue(draft)) setDraft(toInput(value))
+        }}
         onChange={(event) => handleChange(event.target.value)}
       />
       {message

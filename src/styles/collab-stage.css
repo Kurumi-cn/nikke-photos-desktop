@@ -96,9 +96,22 @@
 }
 .cs-actions .recruit-stage-controls::before { content: none; }
 .cs-actions .recruit-draw-actions { width: min(390px, 70vw); }
+.collab-stage .cs-view {
+  /* 保持群像预设比例，给顶部导航、选角与招募按钮预留空间。 */
+  width: min(100%, max(210px, 100dvh - var(--nav-height) - 283px) * 2.12);
+  margin-inline: auto;
+}
 @media (max-width: 740px) {
   .cs-stage-head { gap: 7px; }
   .cs-stage-head h2 { font-size: 19px; }
   .cs-actions { gap: 6px; }
   .cs-actions .recruit-draw-actions { width: min(390px, 85vw); }
+}
+@media (max-height: 580px), (max-width: 780px) {
+  .cs-stage-head { padding-block: 6px; }
+  .cs-stage-head > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .collab-stage .cs-view { width: min(100%, max(150px, 100dvh - var(--nav-height) - 250px) * 2.12); }
+  .cs-actions { gap: 6px; padding: 5px 8px; }
+  .cs-actions .recruit-stage-controls { gap: 6px; }
+  .cs-actions .recruit-draw-actions { width: min(330px, 50vw); }
 }

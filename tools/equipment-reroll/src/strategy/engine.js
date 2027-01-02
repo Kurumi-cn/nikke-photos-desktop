@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // GPL integration adapter around the separately attributed MIT zbx solver.
 import { solveEquipment, validateInputs, STAT_NAMES } from '../calculator/engine.js'
+import { assertZbxResult, solveOptions } from '../zbx/solver.js'
+export { assertZbxResult } from '../zbx/solver.js'
 import { solve as zbxSolve } from '../zbx/affix_solver.mjs'
 
 export const STRATEGIES = Object.freeze({ STONE:'workshop-stone', KEYS:'zbx-keys' })
@@ -19,22 +21,18 @@ function validateLines(rows, count, label) {
 export function prepareSettings(input) {
   if (input.scope && input.scope !== 'single') throw new Error('本轮策略与变更对比仅支持单装备；四装备继续使用原 Workshop 全石头规划。')
   if (!Object.values(STRATEGIES).includes(input.strategy)) throw new Error('未知资源策略')
-  if (!['cn-legacy','global-current'].includes(input.calculationRule)) throw new Error('未知游戏规则')
+  if (input.calculationRule != null && !['cn-legacy','global-current'].includes(input.calculationRule)) throw new Error('未知游戏规则')
   if (!Array.isArray(input.targetInput) || input.targetInput.length < 1 || input.targetInput.length > 5) throw new Error('目标池应为 1～5 个槽位')
   validateLines(input.targetInput, input.targetInput.length, '目标池')
   const targets = input.targetInput.filter(row => row.stat !== '空词条').map(row => ({...row}))
   if (!targets.length) throw new Error('请至少设置 1 个目标词条。')
   const p = input.strategy === STRATEGIES.KEYS ? input.p : null
   if (input.strategy === STRATEGIES.KEYS && (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1)) throw new Error('秘钥阈值 p 必须是 0～1 的有效数字')
-  return { strategy:input.strategy, calculationRule:input.calculationRule,
-    zbxRule:input.calculationRule === 'global-current' ? 'global' : 'cn', p, targetInput:clone(input.targetInput),
+  return { strategy:input.strategy, calculationRule:'global-current',
+    zbxRule:'global', p, targetInput:clone(input.targetInput),
     targets, targetSemantics:input.strategy === STRATEGIES.KEYS ? '所有非空目标必须达成' : 'Workshop 候选池与必选约束',
     objective:input.strategy === STRATEGIES.KEYS ? '字典序：先最小化石头，再在石头相同时最小化秘钥；不合并资源' : '最小化 Workshop 期望石头',
-    ruleNote:input.strategy === STRATEGIES.KEYS
-      ? (input.calculationRule === 'cn-legacy'
-        ? 'zbx cn：允许重复抽取，也允许保留结果；不同于 Workshop 旧规则直接覆盖。秘钥收益只对照 zbx 同模型全石头基准。'
-        : 'zbx global：排除原效果与原档位的完全重复，允许保留结果；采用上游压缩状态模型。')
-      : (input.calculationRule === 'cn-legacy' ? 'Workshop 旧规则：直接覆盖' : 'Workshop 新规则：防完全重复，候选可保留'),
+    ruleNote:'国服与国际服共用新规则，排除同栏同效果同档位，可保留原词条。首次改造非空词条固定 11 阶，必须应用。',
   }
 }
 export function checkBoard(initialInput, settings) {
@@ -63,12 +61,6 @@ export function describeZbxAction(action, unlock = []) {
   }
   return pieces.join(' → ') || '目标已经完成，无需继续消耗资源'
 }
-export function assertZbxResult(raw, settings) {
-  const values = [raw?.expected?.stoneOnly, raw?.expected?.withKeysStone, raw?.expected?.withKeysKeys]
-  if (values.some(value => !Number.isFinite(value) || value < 0)) throw new Error('zbx 未返回有效的有限资源期望，本次结果不可使用')
-  if (settings.zbxRule === 'global' && raw.modelInfo?.bandTierUsed !== true) throw new Error('zbx 已触发档位平均退化；本次不静默接受该近似，请降低目标或使用 Workshop。')
-}
-
 export async function solveResourceSingle(input, onProgress = () => {}, dependencies = {}) {
   const settings = prepareSettings(input)
   const board = clone(input.initialInput)
@@ -77,16 +69,17 @@ export async function solveResourceSingle(input, onProgress = () => {}, dependen
   const workshop = await (dependencies.workshopSolve || solveEquipment)({ initialInput:clone(board), targetInput:clone(settings.targetInput), calculationRule:settings.calculationRule })
   const baseline = { stones:workshop.exactSolution.value, keys:0, action:workshop.exactSolution.firstActionText }
   if (!Number.isFinite(baseline.stones)) throw new Error('Workshop 基准计算失败：没有有限期望')
-  if (settings.strategy === STRATEGIES.STONE) return { settings, resources:{stones:baseline.stones,keys:0}, nextAction:baseline.action, workshop:baseline }
+  if (settings.strategy === STRATEGIES.STONE) return { settings, resources:{stones:baseline.stones,keys:0}, nextAction:baseline.action, preview:workshop.exactSolution.preview, workshop:baseline }
 
   const encoded = encodeZbx(board, settings)
   onProgress({ phase:'zbx', text:'正在按 zbx 阈值与字典序目标计算秘钥策略…' })
-  const raw = (dependencies.zbxSolve || zbxSolve)(encoded.current, encoded.target, {epsilon:1e-9,maxIterations:10000,digits:6,ruleVersion:settings.zbxRule,p:settings.p})
-  assertZbxResult(raw, settings)
+  const raw = (dependencies.zbxSolve || zbxSolve)(encoded.current, encoded.target, solveOptions(settings.p))
+  assertZbxResult(raw)
   return { settings, resources:{stones:raw.expected.withKeysStone,keys:raw.expected.withKeysKeys},
-    nextAction:describeZbxAction(raw.action,raw.preUnlock), workshop:baseline,
+    nextAction:raw.preview?.forced ? '首次改造，非空词条固定 11 阶，必须应用' : describeZbxAction(raw.action,raw.preUnlock),
+    preview:raw.preview, workshop:baseline,
     zbx:{ stoneOnly:raw.expected.stoneOnly, stoneOnlyAction:describeZbxAction(raw.stoneOnlyAction,raw.stoneOnlyPreUnlock),
-      action:raw.action, preUnlock:raw.preUnlock, expected:raw.expected, modelInfo:raw.modelInfo,
+      action:raw.action, preUnlock:raw.preUnlock, expected:raw.expected, approx:raw.approx, stonePreview:raw.stonePreview,
       stateCount:raw.stateCount, iterations:raw.iterations, current:encoded.current, target:encoded.target },
   }
 }

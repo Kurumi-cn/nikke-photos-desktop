@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { currentLocale, t } from '../lib/i18n.js'
 import ToolLauncher from '../components/ToolLauncher.jsx'
-import { NIKKE_TOOLS } from '../lib/nikkeTools.js'
+import { replyRerollIncome } from '../lib/rerollIncome.js'
+import { NIKKE_TOOLS, normalizeToolIds } from '../lib/nikkeTools.js'
 import { UpgradeLink } from '../lib/upgradeLink.js'
 import '../styles/nikkeTools.css'
 import ResourceIncomePage from './ResourceIncomePage.jsx'
@@ -22,7 +23,10 @@ const PINNED_TOOLS_KEY = 'nikke-photos/pinned-tools'
 function loadPinnedToolIds() {
   try {
     const ids = JSON.parse(localStorage.getItem(PINNED_TOOLS_KEY))
-    return Array.isArray(ids) ? [...new Set(ids.filter(id => TOOLS_BY_ID.has(id)))] : []
+    if (Array.isArray(ids) && ids.includes('key-strategy') && !ids.includes('equipment-reroll')) {
+      localStorage.setItem('nikke-photos/prefer-reroll-keys', '1')
+    }
+    return normalizeToolIds(ids, TOOLS_BY_ID)
   } catch {
     return []
   }
@@ -47,7 +51,8 @@ function ToolFrame({ tool, active }) {
   const entry = location.protocol === 'nikke:'
     ? `nikke://${tool.origin}/${tool.entry.replace('tools/', '')}`
     : `${import.meta.env.BASE_URL}${tool.entry}`
-  const src = `${entry}?theme=${theme}&locale=${locale}&${initialMotion}`
+  const preferKeys = tool.id === 'equipment-reroll' && localStorage.getItem('nikke-photos/prefer-reroll-keys') === '1'
+  const src = `${entry}?theme=${theme}&locale=${locale}&${initialMotion}${preferKeys ? '&preferKeys=1' : ''}`
 
   useEffect(() => {
     if (active && tool.id === 'equipment-simulator') return () => playUiSound('endReveal')
@@ -70,12 +75,17 @@ function ToolFrame({ tool, active }) {
     const receive = (event) => {
       if (event.source !== frame.current?.contentWindow) return
       if (event.origin !== expectedOrigin) return
+      if (event.data?.type === 'nikke-reroll:income-request') {
+        void replyRerollIncome(tool.id, event.data, window.nikkeDesktop?.resourceIncome,
+          () => activeRef.current && event.source === frame.current?.contentWindow, event.source, expectedOrigin)
+        return
+      }
       if (activeRef.current && event.data?.type === 'nikke-tools:ui-sound') playUiSound(event.data.cue)
       if (activeRef.current && ['nikke-tools:file-drop', 'nikke-tools:file-drag'].includes(event.data?.type)) {
         window.dispatchEvent(new CustomEvent('nikke:tool-file-drop', { detail:event.data }))
       }
       const simulatorRequest=tool.id==='equipment-simulator' && event.data?.type==='nikke-simulator:request-import' && ['single','character'].includes(event.data.scope)
-      const calculatorRequest=['equipment-reroll','key-strategy'].includes(tool.id) && event.data?.type==='nikke-reroll:request-import' && (!event.data.purpose || event.data.purpose==='expectation')
+      const calculatorRequest=tool.id==='equipment-reroll' && event.data?.type==='nikke-reroll:request-import' && (!event.data.purpose || event.data.purpose==='expectation')
       if ((simulatorRequest || calculatorRequest) && activeRef.current && typeof event.data.requestId === 'string' && event.data.requestId.length <= 80) {
         const purpose=simulatorRequest ? 'simulator-'+event.data.scope : 'expectation'
         const resultType=simulatorRequest ? 'nikke-simulator:import-result' : 'nikke-reroll:import-result'

@@ -6,8 +6,8 @@
 //   - 范围真源在 fieldRanges.js，本文件只从这里取常量，不再自己写范围字面量
 //   - 读取旧存档时按版本迁移（profileMigrations.js），迁移前留原始副本
 //   - 写入前再过一次 sanitize 作为持久化边界的保险 —— 任何写入路径都跑不掉
-import { plannerInventoryKey } from './plannerStorage.js'
-import { FIELD_RANGES, fallbackOf, isInRange, isOutOfSpec } from './fieldRanges.js'
+import { plannerInventoryKey, privateInventory, validatePrivateInventory } from './plannerStorage.js'
+import { FIELD_RANGES, fallbackOf, isInRange } from './fieldRanges.js'
 import {
   CURRENT_DATA_VERSION,
   migrateCharacters,
@@ -21,7 +21,7 @@ import {
 import { CHARACTERS } from './roster.js'
 import { t } from './i18n.js'
 import { mergeSchemes, normalizeSchemes } from './schemes.js'
-import { isFullyRecorded } from './statsModel.js'
+import { hasTrainingRecord, isFullyRecorded } from './statsModel.js'
 import { assertEquipmentChanges } from './equipmentRules.js'
 
 export const STORE_VERSION = 1
@@ -93,25 +93,64 @@ function emit() {
 }
 
 // ---- 底层读写 ----
+export class ProfileReadError extends Error {}
+
 function readText(key) {
   try {
     return localStorage.getItem(key)
-  } catch {
-    return null
+  } catch (error) {
+    throw new ProfileReadError('无法读取本机存档。' + error.message)
   }
 }
 
 function parseText(raw) {
-  if (!raw) return null
+  if (raw === null) return null
   try {
     return JSON.parse(raw)
   } catch {
-    return null
+    throw new ProfileReadError('存档文件格式损坏，已停止写入。')
   }
 }
 
-function readJSON(key) {
-  return parseText(readText(key))
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const validTable = table => isObject(table) && Object.values(table).every(isObject)
+
+function profileKeys() {
+  try {
+    return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+      .filter(key => key?.startsWith('nikke-photos/profile') || key?.startsWith('ui-stars:') ||
+        key?.startsWith('nikke-tools:synchro-planner:'))
+  } catch (error) {
+    throw new ProfileReadError('无法检查已有存档。' + error.message)
+  }
+}
+
+export function recoverySnapshot() {
+  return Object.fromEntries(profileKeys().map(key => [key, readText(key)]))
+}
+
+// localStorage 单次写入是原子的。先提交各份数据，最后发布索引，失败时逆序还原已改动的键。
+function commitProfile(index, entries) {
+  const changed = []
+  try {
+    for (const [key, value] of entries) {
+      const previous = readText(key)
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, value)
+      changed.push([key, previous])
+    }
+    writeIndex(index)
+  } catch (error) {
+    const failures = []
+    for (const [key, previous] of changed.reverse()) {
+      try {
+        if (previous === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, previous)
+      } catch (problem) { failures.push(problem.message) }
+    }
+    if (failures.length) throw new Error('保存失败且无法完整恢复，请停止编辑并备份原数据。' + failures.join('、'))
+    throw error
+  }
 }
 
 /** 迁移前留档：每档只保留**最早**那一份原始副本，后续迁移不覆盖它 */
@@ -138,8 +177,19 @@ const logMigration = (label, fromVersion, changes) => {
 function readIndex() {
   const rawText = readText(INDEX_KEY)
   const parsed = parseText(rawText)
-  if (!parsed || !Array.isArray(parsed.profiles) || parsed.profiles.length === 0) return null
-  if (typeof parsed.currentId !== 'string') parsed.currentId = parsed.profiles[0].id
+  if (rawText === null) {
+    if (readText(DATA_KEY(DEFAULT_PROFILE_ID)) !== null || profileKeys().some(key => key.startsWith(DATA_KEY('')))) {
+      throw new ProfileReadError('已有角色数据，但存档索引丢失。')
+    }
+    return null
+  }
+  if (!Array.isArray(parsed?.profiles) || !parsed.profiles.length ||
+      parsed.profiles.some(p => typeof p?.id !== 'string' || !p.id) ||
+      new Set(parsed.profiles.map(p => p.id)).size !== parsed.profiles.length) {
+    throw new ProfileReadError('存档索引异常，已保留原始记录。')
+  }
+  if (parsed.currentId == null && parsed.profiles.length === 1) parsed.currentId = parsed.profiles[0].id
+  if (!parsed.profiles.some(p => p.id === parsed.currentId)) throw new ProfileReadError('无法确定当前存档。')
   // 老存档（研究等级功能之前创建的）补全两张表，缺项一律填 1
   for (const profile of parsed.profiles) {
     profile.research = normalizeResearch(profile.research)
@@ -177,14 +227,14 @@ function writeIndex(index) {
 function readCharacters(id) {
   const rawText = readText(DATA_KEY(id))
   const parsed = parseText(rawText)
-  if (!parsed || typeof parsed.characters !== 'object' || parsed.characters === null) return null
+  if (!validTable(parsed?.characters)) throw new ProfileReadError('当前档案的角色数据缺失或损坏。')
 
   const fromVersion = versionOf(parsed)
   if (!needsMigration(fromVersion)) return parsed.characters
   try {
     const { characters, changes } = migrateCharacters(parsed.characters, fromVersion)
     backupOnce(id, rawText)
-    writeCharacters(id, characters, { validateEquipment: false })
+    localStorage.setItem(DATA_KEY(id), encodeCharacters(characters))
     logMigration(`存档 ${id}`, fromVersion, changes)
     return characters
   } catch (error) {
@@ -193,27 +243,22 @@ function readCharacters(id) {
   }
 }
 
-function writeCharacters(id, characters, { validateEquipment = true } = {}) {
-  const input = characters ?? {}
-  // Reject new invalid equipment atomically. Reading/migrating legacy data does not repair it.
-  if (validateEquipment) assertEquipmentChanges(readJSON(DATA_KEY(id))?.characters || {}, input)
+function encodeCharacters(input) {
+  if (!validTable(input)) throw new Error('角色记录格式无效，未保存。')
   // 持久化边界的保险：任何写入路径（表单 / 导入 / 旧版单档迁移）都跑不掉，
   // 保证落库的一定是符合当前规格的数据。正常路径下这里不会改动任何值。
   const safe = sanitizeCharacters(input)
-  if (safe !== input) console.warn(`[存档] 写入 ${id} 时发现不符合规格的字段，已在写入前折回默认值`)
-  localStorage.setItem(DATA_KEY(id), JSON.stringify({
-    version: PROFILE_VERSION,
-    updatedAt: now(),
-    characters: safe,
-  }))
+  if (safe !== input) console.warn('[存档] 写入时发现不符合规格的字段，已在写入前折回默认值')
+  return JSON.stringify({ version: PROFILE_VERSION, updatedAt: now(), characters: safe })
 }
 
 /** 旧版单档数据（nikke-photos/profile/v1）的角色表；键保留不删，作为兜底 */
 function legacyCharacters() {
-  const legacy = readJSON(LEGACY_KEY)
-  return legacy && typeof legacy.characters === 'object' && legacy.characters !== null
-    ? legacy.characters
-    : {}
+  const raw = readText(LEGACY_KEY)
+  if (raw === null) return {}
+  const legacy = parseText(raw)
+  if (!validTable(legacy?.characters)) throw new ProfileReadError('旧版存档格式损坏。')
+  return legacy.characters
 }
 
 /** 读取存档索引；不存在时创建「默认存档」并迁移旧数据（惰性，只做一次） */
@@ -233,8 +278,12 @@ function ensureIndex() {
     deletable: false,
   }
   const index = { version: PROFILE_VERSION, currentId: profile.id, profiles: [profile] }
-  writeIndex(index)
-  writeCharacters(profile.id, legacyCharacters(), { validateEquipment: false })
+  const initial = encodeCharacters(legacyCharacters())
+  try {
+    commitProfile(index, [[DATA_KEY(profile.id), initial]])
+  } catch (error) {
+    throw new ProfileReadError('无法建立默认档案。' + error.message)
+  }
   return index
 }
 
@@ -284,7 +333,8 @@ export function fullyRecordedCodes(id) {
 const isVisibleLocalCode = code => !String(code).startsWith('custom-') || CHARACTERS.some(character => character.nameCode === code)
 
 // ---- 对外：存档增删改（写入后 emit 通知订阅方） ----
-export function createProfile({ name, synchroLevel, remark = '', research, schemes }) {
+export function createProfile({ name, synchroLevel, remark = '', research, schemes }, characters = {}) {
+  assertEquipmentChanges({}, characters)
   const index = ensureIndex()
   const stamp = now()
   const profile = {
@@ -300,8 +350,7 @@ export function createProfile({ name, synchroLevel, remark = '', research, schem
   }
   index.profiles.push(profile)
   index.currentId = profile.id
-  writeIndex(index)
-  writeCharacters(profile.id, {})
+  commitProfile(index, [[DATA_KEY(profile.id), encodeCharacters(characters)]])
   emit()
   return { ...profile }
 }
@@ -327,14 +376,8 @@ export function deleteProfile(id) {
   if (target.deletable === false) throw new Error(t('默认存档不可删除'))
   index.profiles = index.profiles.filter((item) => item.id !== id)
   if (index.currentId === id) index.currentId = index.profiles[0].id
-  writeIndex(index)
-  try {
-    localStorage.removeItem(DATA_KEY(id))
-    localStorage.removeItem(plannerInventoryKey(id))
-    localStorage.removeItem(publicBackupKey(id))
-  } catch {
-    // 忽略：数据键清理失败不影响可用性
-  }
+  commitProfile(index, [DATA_KEY(id), plannerInventoryKey(id), publicBackupKey(id), 'ui-stars:' + id]
+    .map(key => [key, null]))
   emit()
   return true
 }
@@ -397,9 +440,8 @@ export function syncSkillsToFullyRecorded(skills) {
     count++
   }
   if (count > 0) {
-    writeCharacters(profile.id, characters)
     profile.updatedAt = now()
-    writeIndex(index)
+    commitProfile(index, [[DATA_KEY(profile.id), encodeCharacters(characters)]])
     emit()
   }
   return count
@@ -445,9 +487,10 @@ export function loadStore() {
 export function saveStore(store) {
   const index = ensureIndex()
   const profile = currentOf(index)
-  writeCharacters(profile.id, store.characters ?? {})
+  if (store.profileId && profile.id !== store.profileId) throw new Error('档案已切换，未写入原来的修改。')
+  assertEquipmentChanges(readCharacters(profile.id), store.characters)
   profile.updatedAt = now()
-  writeIndex(index)
+  commitProfile(index, [[DATA_KEY(profile.id), encodeCharacters(store.characters)]])
   emit()
   return loadStore()
 }
@@ -466,7 +509,10 @@ export function removeRecord(nameCode) {
   return saveStore(store)
 }
 
-export const recordedCodes = (id = getCurrentProfileId()) => Object.keys(readCharacters(id) || {}).filter(isVisibleLocalCode)
+export function recordedCodes(id = getCurrentProfileId()) {
+  const records = readCharacters(id)
+  return Object.keys(records).filter(code => isVisibleLocalCode(code) && hasTrainingRecord(records[code]))
+}
 export const countRecords = () => recordedCodes().length
 
 // ---- 对外：整档 JSON 导出 / 导入 ----
@@ -492,7 +538,8 @@ export function exportProfilesBackup() {
     profiles: listProfiles().map(profile => {
       const data = JSON.parse(localStorage.getItem(DATA_KEY(profile.id)))
       if (!data?.characters || typeof data.characters !== 'object' || Array.isArray(data.characters)) throw Error(`档案“${profile.name}”内容无法读取，请先检查本机数据`)
-      return JSON.parse(exportProfile(profile.id))
+      return { ...JSON.parse(exportProfile(profile.id)), favorites: [...loadFavoriteCodes(profile.id)],
+        inventory: privateInventory(profile.id) }
     }) }
 }
 
@@ -505,30 +552,35 @@ export function prepareProfilesBackup(file) {
     const parsed = parseProfile(JSON.stringify(input))
     const { characters, unknown } = recognizedImportCharacters(parsed)
     assertEquipmentChanges({}, characters)
-    return { ...parsed, characters, unknown }
+    const favorites = input.favorites === undefined ? [] : input.favorites
+    if (!Array.isArray(favorites) || favorites.some(code => typeof code !== 'string' || !code || code.includes(','))) {
+      throw new Error('收藏名单格式错误。')
+    }
+    const inventory = input.inventory == null ? null : validatePrivateInventory(input.inventory)
+    return { ...parsed, characters, unknown, favorites, inventory }
   })
 }
 
-export function restoreProfilesBackup(file) {
+export function restoreProfilesBackup(file, { recover = false } = {}) {
   const profiles = prepareProfilesBackup(file)
-  const index = ensureIndex()
-  const written = []
-  try {
-    for (const profile of profiles) {
-      const id = newId()
-      const stamp = now()
-      written.push(id)
-      writeCharacters(id, profile.characters)
-      index.profiles.push({ id, name: profile.name || '恢复的存档', remark: profile.remark,
-        synchroLevel: profile.synchroLevel, research: profile.research, schemes: profile.schemes,
-        createdAt: stamp, updatedAt: stamp, deletable: true })
-    }
-    // 新数据写齐后才发布索引，失败时原档案与当前选择仍可用。
-    writeIndex(index)
-  } catch (error) {
-    for (const id of written) localStorage.removeItem(DATA_KEY(id))
-    throw error
+  const index = recover ? { version: PROFILE_VERSION, profiles: [] } : ensureIndex()
+  const entries = []
+  if (recover) {
+    const old = readText(INDEX_KEY)
+    if (old !== null) entries.push([BACKUP_KEY('damaged-' + newId()), old])
   }
+  for (const profile of profiles) {
+    const id = newId()
+    const stamp = now()
+    entries.push([DATA_KEY(id), encodeCharacters(profile.characters)])
+    if (profile.favorites.length) entries.push(['ui-stars:' + id, [...new Set(profile.favorites)].join(',')])
+    if (profile.inventory) entries.push([plannerInventoryKey(id), JSON.stringify(profile.inventory)])
+    index.profiles.push({ id, name: profile.name || '恢复的存档', remark: profile.remark,
+      synchroLevel: profile.synchroLevel, research: profile.research, schemes: profile.schemes,
+      createdAt: stamp, updatedAt: stamp, deletable: !(recover && index.profiles.length === 0) })
+  }
+  if (recover) index.currentId = index.profiles[0].id
+  commitProfile(index, entries)
   emit()
   return profiles.length
 }
@@ -553,6 +605,8 @@ export function parseProfile(text) {
     remark: typeof parsed.remark === 'string' ? parsed.remark : '',
     synchroLevel: meta.synchroLevel,
     research: meta.research,
+    // 保留原始字段是否提供的信息。新建用规范化默认值，覆盖只接受明确提供的合法等级。
+    suppliedLevels: { synchroLevel: parsed.synchroLevel, research: parsed.research },
     schemes: normalizeSchemes(parsed.schemes),
     characters,
     count: keys.length,
@@ -560,23 +614,35 @@ export function parseProfile(text) {
   }
 }
 
-/** 覆盖某个存档：保留其名称与备注，替换角色数据，同步器等级与研究等级取导入值 */
-export function importIntoProfile(id, parsed) {
+export function levelsAfterImport(profile, parsed) {
+  const input = parsed.suppliedLevels ?? parsed
+  const research = normalizeResearch(profile.research)
+  if (isInRange('research', input.research?.common)) research.common = input.research.common
+  for (const group of ['class', 'corporation']) {
+    for (const key of Object.keys(research[group])) {
+      const value = input.research?.[group]?.[key]
+      if (isInRange('research', value)) research[group][key] = value
+    }
+  }
+  return { research, synchroLevel: isInRange('synchro', input.synchroLevel) ? input.synchroLevel : profile.synchroLevel }
+}
+
+export function importIntoProfile(id, parsed, { activate = false } = {}) {
   const { characters, unknown } = recognizedImportCharacters(parsed)
   assertEquipmentChanges({}, characters)
   const index = ensureIndex()
   const profile = index.profiles.find((item) => item.id === id)
   if (!profile) throw new Error('存档不存在')
   // 普通覆盖导入可能换了游戏账号，旧主页不能再更新此档案。
+  readCharacters(id)
   delete profile.publicRoster
-  profile.synchroLevel = parsed.synchroLevel
-  profile.research = normalizeResearch(parsed.research)
+  Object.assign(profile, levelsAfterImport(profile, parsed))
+  if (activate) index.currentId = id
   // 方案是「合并」而不是「覆盖」：本机已有的方案留着，导入的追加在后面（重名自动改名）
   const { list, renames } = mergeSchemes(profile.schemes, parsed.schemes)
   profile.schemes = list
   profile.updatedAt = now()
-  writeIndex(index)
-  writeCharacters(id, characters)
+  commitProfile(index, [[DATA_KEY(id), encodeCharacters(characters)]])
   emit()
   return { imported: Object.keys(characters).length, unknown, schemes: list.length, schemeRenames: renames }
 }
@@ -612,18 +678,16 @@ export function savePublicRoster(parsed, { url, area, id }) {
   const { characters, unknown } = recognizedImportCharacters(parsed)
   assertEquipmentChanges({}, characters)
   let profile = index.profiles.find(item => item.id === id)
-  let previous
+  const entries = []
   let old
   if (id) {
     if (profile?.publicRoster?.url !== url || profile.publicRoster.area !== area) {
       throw new Error('绑定的存档或区服已变化，请重新读取。')
     }
-    previous = localStorage.getItem(DATA_KEY(id))
-    old = JSON.parse(previous)?.characters
-    if (!old || typeof old !== 'object' || Array.isArray(old)) throw new Error('原存档无法读取，已停止更新。')
+    old = readCharacters(id)
     const missing = Object.keys(old).filter(code => !code.startsWith('custom-') && !characters[code])
     if (missing.length) throw new Error(`本次未返回原存档中的 ${missing.length} 名角色，已停止更新。`)
-    localStorage.setItem(publicBackupKey(id), exportProfile(id))
+    entries.push([publicBackupKey(id), exportProfile(id)])
   } else {
     if (index.profiles.some(p => p.publicRoster?.url === url && p.publicRoster.area === area)) {
       throw new Error('该账号和区服已绑定，请选择已有链接手动更新。')
@@ -632,19 +696,15 @@ export function savePublicRoster(parsed, { url, area, id }) {
     index.profiles.push(profile)
   }
   profile.publicRoster = { url, area, time: stamp }
-  profile.synchroLevel = parsed.synchroLevel
-  profile.research = normalizeResearch(parsed.research)
+  if (id) Object.assign(profile, levelsAfterImport(profile, parsed))
+  else {
+    profile.synchroLevel = parsed.synchroLevel
+    profile.research = normalizeResearch(parsed.research)
+  }
   profile.updatedAt = stamp
   index.currentId = profile.id
-  // 角色和索引分开保存，索引提交失败时恢复原始数据。
-  writeCharacters(profile.id, { ...old, ...characters })
-  try {
-    writeIndex(index)
-  } catch (error) {
-    if (id) localStorage.setItem(DATA_KEY(id), previous)
-    else localStorage.removeItem(DATA_KEY(profile.id))
-    throw error
-  }
+  entries.push([DATA_KEY(profile.id), encodeCharacters({ ...old, ...characters })])
+  commitProfile(index, entries)
   emit()
   return { profile, imported: Object.keys(characters).length, unknown }
 }
@@ -659,8 +719,6 @@ export function importAsNewProfile(parsed, { name, synchroLevel }) {
     research: parsed.research,
     schemes: parsed.schemes,
     remark: parsed.remark,
-  })
-  writeCharacters(profile.id, characters)
-  emit()
+  }, characters)
   return { imported: Object.keys(characters).length, unknown, schemes: parsed.schemes.length, profile }
 }

@@ -2,6 +2,12 @@
 
 export const CALCULATOR_RUN_RECORDS_KEY = "nikke-tools:workshop:results:v1";
 
+export function recordRuleLabel(record) {
+  if (record?.calculationRule === "cn-legacy") return "旧规则";
+  if (record?.calculationRule === "global-current") return "新规则";
+  return "规则未记录";
+}
+
 export function normalizeRunRecordStore(value) {
   const entries = value?.entries && typeof value.entries === "object"
     ? value.entries
@@ -21,6 +27,13 @@ export function upsertRunRecord(store, record) {
   const current = normalizeRunRecordStore(store);
   if (!record?.characterKey) return current;
   const savedAt = Number(record.savedAt || Date.now());
+  // The manual calculator reuses one key. Preserve the previous rule's last
+  // result when a new calculation first replaces that key.
+  const previous = current.entries[record.characterKey];
+  if (record.calculationRule === "global-current" && previous && previous.calculationRule !== record.calculationRule) {
+    const archiveKey = record.characterKey + (previous.calculationRule === "cn-legacy" ? "::cn-legacy" : "::unversioned");
+    current.entries[archiveKey] = { ...previous, characterKey:archiveKey, archived:true };
+  }
   return {
     version: 1,
     updatedAt: savedAt,

@@ -274,7 +274,7 @@ function buildNotices(report) {
   }
   if (report.emptySkipped) notices.push(t('有 {count} 个角色只有本工具不保存的字段（如等级），没有可导入的数据，已跳过', { count: report.emptySkipped }))
   if (report.levelFieldCharacters) {
-    notices.push(t('文件里的「等级 / 职业等级 / 企业等级」是按角色填写的（共 {count} 个角色有值），本工具的同步器等级与研究等级是全档共用的一个值，所以这三列没有逐个导入，请在下一步统一填写', { count: report.levelFieldCharacters }))
+    notices.push(t('文件里的「等级 / 职业等级 / 企业等级」是按角色填写的（共 {count} 个角色有值），本工具的同步器等级与研究等级是全档共用的一个值，所以这三列没有逐个导入，新建时可统一填写，覆盖时保留原档等级', { count: report.levelFieldCharacters }))
   }
   if (report.unknownTypes) notices.push(t('有 {count} 条词条的类型代码不在本工具的档位表里，已跳过', { count: report.unknownTypes }))
   if (report.badPlacements) notices.push(t('有 {count} 条词条的装备序号 / 位置超出 1~4 / 1~3，已跳过', { count: report.badPlacements }))
@@ -283,7 +283,7 @@ function buildNotices(report) {
   if (report.positionConflicts) notices.push(t('同一位置出现多条词条，已取首条：{count} 处', { count: report.positionConflicts }))
   if (report.valueMismatch) notices.push(t('文件里的词条数值与档位对应值不一致（已按本工具的档位表为准）：{count} 处', { count: report.valueMismatch }))
   for (const [label, count] of Object.entries(report.fieldIssues)) notices.push(t('{label}：{count} 处数值越界，已留空', { label: tData(label), count }))
-  notices.push(t('Workshop 的导出文件不含同步器等级、魔方与收藏品数据：同步器等级在下一步填写，魔方与收藏品可在「数据录入」页补填'))
+  notices.push(t('Workshop 不含同步器等级、魔方与收藏品数据。覆盖时保留原同步器等级，魔方与收藏品可在「数据录入」页补填'))
   return notices
 }
 
@@ -411,6 +411,7 @@ export async function parseWorkshopExcel(input, { now = Date.now() } = {}) {
       remark: `NIKKE Workshop 图鉴导入 · ${stampText(now)}`,
       synchroLevel: null,
       research: defaultResearch(),
+      suppliedLevels: {},
       schemes: [],
       characters,
       count: report.matched,

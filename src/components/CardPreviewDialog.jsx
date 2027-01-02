@@ -72,13 +72,13 @@ export default function CardPreviewDialog({ open, onClose, children, autoSize = 
     const stage = stageRef.current
     if (!stage) return undefined
     const update = () => {
-      setFitScale(Math.min(1, (stage.clientWidth - 32) / sizeWidth, (stage.clientHeight - 32) / sizeHeight))
+      setFitScale(Math.min(autoSize ? MAX_SCALE : 1, (stage.clientWidth - 32) / sizeWidth, (stage.clientHeight - 32) / sizeHeight))
     }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(stage)
     return () => observer.disconnect()
-  }, [open, sizeWidth, sizeHeight])
+  }, [open, autoSize, sizeWidth, sizeHeight])
 
   // 滚轮缩放：以光标为中心（wheel 需 passive:false 才能拦截默认滚动）
   useEffect(() => {

@@ -7,6 +7,7 @@ import {
   rerollStoneCost,
   validateForcedRetention,
 } from "./forcedRetention.js";
+import { forecast } from "../zbx/affix_solver.mjs";
 import { createPolicyStageSummary } from "./policySummary.js";
 import {
   expandGlobalPlanNeighbors,
@@ -104,8 +105,11 @@ function exactCodeForStat(stat, model) {
   return "X";
 }
 
-function buildExactInitialState(initialInput, model) {
+function buildExactInitialState(initialInput, model, calculationRule) {
   return {
+    // Only a pristine board gets the forced tier-11 roll. "X" also encodes off-target lines.
+    first: usesDuplicateSafeRerolls(calculationRule) && initialInput.every(item => item.stat === "空词条"),
+    initialStats: initialInput.map(item => item.stat),
     slots: initialInput.map(item => {
       const code = exactCodeForStat(item.stat, model);
       const targetIndex = isTargetCode(code) ? targetIndexFromCode(code) : -1;
@@ -124,11 +128,11 @@ function buildExactInitialState(initialInput, model) {
 }
 
 function exactStateKey(state) {
-  return state.slots.map(slot => `${slot.code}:${slot.tierWeight || 0}:${slot.ok ? 1 : 0}:${slot.locked ? 1 : 0}:${slot.forced ? 1 : 0}:${slot.statName || ""}`).join("|");
+  return (state.first ? "first|" : "") + state.slots.map(slot => `${slot.code}:${slot.tierWeight || 0}:${slot.ok ? 1 : 0}:${slot.locked ? 1 : 0}:${slot.forced ? 1 : 0}:${slot.statName || ""}`).join("|");
 }
 
 function exactBaseKey(state) {
-  return state.slots.map(slot => `${slot.code}:${slot.tierWeight || 0}:${slot.ok ? 1 : 0}:${slot.forced ? 1 : 0}:${slot.statName || ""}`).join("|");
+  return (state.first ? "first|" : "") + state.slots.map(slot => `${slot.code}:${slot.tierWeight || 0}:${slot.ok ? 1 : 0}:${slot.forced ? 1 : 0}:${slot.statName || ""}`).join("|");
 }
 
 function exactLockMask(state) {
@@ -277,7 +281,10 @@ function enumerateExactNameTransitions(state, lockMask, model, calculationRule) 
       if (group.targetIndex >= 0) {
         const target = model.targets[group.targetIndex];
         const sameEffect = usesDuplicateSafeRerolls(calculationRule) && currentSlot.code === target.code;
-        for (const outcome of tierOutcomes(model, target.minimumTier, currentSlot.tierWeight, currentSlot.ok, sameEffect)) {
+        const tiers = state.first
+          ? [{ tierWeight: TIER_PROBS[10], ok: target.minimumTier <= 11, probability: 1 }]
+          : tierOutcomes(model, target.minimumTier, currentSlot.tierWeight, currentSlot.ok, sameEffect);
+        for (const outcome of tiers) {
           outputSlots[slotIndex] = { ...emptySlot(), code: target.code, tierWeight: outcome.tierWeight, ok: outcome.ok };
           visit(slotIndex + 1, probability * statProbability * outcome.probability);
         }
@@ -333,6 +340,7 @@ function enumerateExactValueTransitions(state, lockMask, model, calculationRule)
 }
 
 function exactActionDescription(state, action) {
+  if (state.first) return "首次改造，非空词条固定 11 阶，必须应用";
   const forcedSlots = state.slots
     .map((slot, index) => slot.forced && action.lockMask & 1 << index ? `${index + 1}号位` : "")
     .filter(Boolean);
@@ -440,7 +448,7 @@ async function solveExactOptimal(
         record.actions.push({
           mode,
           lockMask,
-          allowKeep,
+          allowKeep: allowKeep && !record.state.first,
           immediateCost: exactLockChangeCost(record.state, lockMask) + rerollStoneCost(lockMask),
           transitions
         });
@@ -461,7 +469,7 @@ async function solveExactOptimal(
   policy.fill(-1);
   if (allowKeep) recordList.forEach((record, stateIndex) => {
     record.actions.forEach(action => {
-      action.prepared = prepareKeepOrReplaceAction(action.transitions, stateIndex);
+      if (action.allowKeep) action.prepared = prepareKeepOrReplaceAction(action.transitions, stateIndex);
     });
   });
 
@@ -479,7 +487,7 @@ async function solveExactOptimal(
 
       record.actions.forEach((action, actionIndex) => {
         let candidate = Number.POSITIVE_INFINITY;
-        if (allowKeep) {
+        if (action.allowKeep) {
           candidate = evaluatePreparedKeepOrReplaceValue(action.immediateCost, action.prepared, values);
         } else {
           let selfProbability = 0;
@@ -524,6 +532,12 @@ async function solveExactOptimal(
       const actionIndex = policy[stateIndex];
       if (actionIndex < 0) return;
       const action = record.actions[actionIndex];
+      if (!action.allowKeep) {
+        action.candidateTransitions = action.transitions;
+        action.acceptedStateIndexes = action.transitions.map(t => t.index);
+        action.acceptedProbability = 1;
+        return;
+      }
       const decision = evaluateKeepOrReplaceAction(
         action.immediateCost,
         action.transitions,
@@ -563,6 +577,9 @@ async function solveExactOptimal(
   return {
     value: values[startIndex],
     firstAction,
+    preview: firstAction?.candidateTransitions
+      ? workshopForecast(initialState, firstAction, recordList, values, startIndex, model)
+      : null,
     firstActionText: firstAction ? exactActionDescription(initialState, firstAction) : "目标已经完成",
     policyStagePreview,
     calculationRule: normalizedRule,
@@ -572,6 +589,42 @@ async function solveExactOptimal(
     residual,
     policyData: retainPolicy ? { records: recordList, policy, values, startIndex } : null
   };
+}
+
+// Only the root has exact input tiers. Later policy states group equivalent
+// tiers, so an earlier input tier cannot be excluded at every future step.
+export function candidateSlotLabel(model, slot, initial, action, index) {
+  const original = initial?.slots[index];
+  const locked = !!(action.lockMask & (1 << index));
+  if (!isTargetCode(slot.code)) {
+    const unchanged = (locked || action.mode === "value") && initial?.initialStats[index];
+    return { name: unchanged || slot.statName || (index === 0 ? "其他词条" : "其他或空"), tiers: [] };
+  }
+  const target = model.targets[targetIndexFromCode(slot.code)];
+  const name = target.name;
+  if (initial?.first) return { name, tiers:[11] };
+  if (locked && original?.displayTier) return { name, tiers:[original.displayTier] };
+  const tiers = TIER_PROBS.flatMap((weight, j) => {
+    const tier = j + 1;
+    if (weight !== slot.tierWeight || (tier >= target.minimumTier) !== slot.ok) return [];
+    return slot.code === original?.code && tier === original.displayTier ? [] : [tier];
+  });
+  return { name, tiers };
+}
+
+// Render the actual raw candidates of the selected Workshop action. The policy's
+// final transitions already fold rejected rolls back into the starting state.
+function workshopForecast(initial, action, records, values, startIndex, model) {
+  const accepted = new Set(action.acceptedStateIndexes);
+  const rows = action.candidateTransitions.map(({ index, probability }) => {
+    const label = records[index].state.slots.map((slot, i) => {
+      const { name, tiers } = candidateSlotLabel(model, slot, initial, action, i);
+      const locked = action.lockMask & (1 << i);
+      return name.replace(/增加$/, "") + (tiers.length ? tiers.join("、") + "阶" : "") + (locked ? "（锁）" : "");
+    }).join(" / ");
+    return { label, probability, remaining: values[index], apply: accepted.has(index) };
+  });
+  return forecast(rows, values[startIndex], Boolean(initial.first));
 }
 
 function formulaFastPath(initialState, model, firstAction, calculationRule) {
@@ -797,7 +850,7 @@ async function solveGlobalEquipmentProfile(equipment, targets, cache, calculatio
   }
   const targetInput = globalTargetInput(targets);
   const model = buildExactModel(targetInput);
-  const initialState = buildExactInitialState(equipment.initialInput, model);
+  const initialState = buildExactInitialState(equipment.initialInput, model, calculationRule);
   // Target order defines T0/T1 codes. Equipment identity does not affect probability.
   const profileKey = globalProfileCacheKey(calculationRule, targets, initialState);
   if (cache.has(profileKey)) { stats.cacheHits += 1; return cache.get(profileKey); }
@@ -944,7 +997,7 @@ export async function solveGlobal({ activeEquipments, config, calculationRule },
     setBatchProgress(98 + (index / bestResult.equipmentResults.length) * 2, `${item.label} · 生成可展开决策树…`);
     const targetInput = globalTargetInput(item.targets);
     const model = buildExactModel(targetInput);
-    const initialState = buildExactInitialState(item.initialInput, model);
+    const initialState = buildExactInitialState(item.initialInput, model, calculationRule);
     item.exactSolution = await solveExactOptimal(
       initialState,
       model,
@@ -962,7 +1015,7 @@ export async function solveEquipment({ initialInput, targetInput, calculationRul
   if (validationError) throw new Error(validationError);
   runExactSelfChecks();
   const model = buildExactModel(targetInput);
-  const state = buildExactInitialState(initialInput, model);
+  const state = buildExactInitialState(initialInput, model, calculationRule);
   const exactSolution = await solveExactOptimal(state, model, calculationRule, (stage, current, detail) => onProgress({ stage, current, detail }), true);
   return { exactSolution, formulaResult: findFormulaFastPath(state, model, calculationRule) };
 }

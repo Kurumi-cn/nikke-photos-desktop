@@ -33,7 +33,7 @@ export default function UpdateNoticeDialog({ onClose }) {
         if (event.target === event.currentTarget) close()
       }}
     >
-      <div className="dlg" role="dialog" aria-label={t('版本更新')}>
+      <div className="dlg update-notice" role="dialog" aria-label={t('版本更新')}>
         <div className="dlg-head">
           <h2>{t('版本更新')}</h2>
           <button type="button" className="dlg-x" onClick={close} aria-label={t('关闭')}>×</button>

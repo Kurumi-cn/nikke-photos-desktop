@@ -1,0 +1,34 @@
+{
+  "verifiedOn": "2027-01-01",
+  "characterMap": "https://sg-tools-cdn.blablalink.com/kx-19/bc64a706accd3c7ec1f9a9f2afd8f1bc.json",
+  "skillMap": "https://sg-tools-cdn.blablalink.com/pv-80/4c2e6af2b69d78bafbf1aa4f0c267adc.json",
+  "characters": [
+    {
+      "name": "桃乐丝：女神 / Dorothy: Goddess",
+      "nameCode": "5191",
+      "resourceId": "474",
+      "roleData": {
+        "zh-tw": "https://sg-tools-cdn.blablalink.com/ll-10/0ff341516e8504e5c860a5c2d69bf8c7.json",
+        "en": "https://sg-tools-cdn.blablalink.com/hg-44/17903660025898b2821264ce523a41bf.json"
+      },
+      "images": [
+        {
+          "file": "avatars/si_c474_00_s.webp",
+          "url": "https://sg-tools-cdn.blablalink.com/qn-32/lg-78/77da2c119f0126d70fea2ff02101561b.webp",
+          "sha256": "a4acb393be9a76c5afad4c86f811da9f888ed676354a87e6b744ef85adbfd371"
+        },
+        {
+          "file": "ui-assets/nikke/character-artwork/c474.webp",
+          "url": "https://sg-tools-cdn.blablalink.com/mr-08/ib-67/025a4179fc4177d07c2f226976cb5ea3.webp",
+          "sha256": "64c1d3260f1b0dfe85202cc62a61f267a47316e04cb4675e28b030e3b32897e7"
+        },
+        {
+          "file": "ui-assets/nikke/skill-icons/burst/c474.webp",
+          "url": "https://sg-tools-cdn.blablalink.com/ug-21/hy-71/dk-64/3e1acd2141eb7502f059dd44f595de62.webp",
+          "sha256": "932e44644f45128ff400930fd6ee0457d30565c46dd319b3331cde3253be1410"
+        }
+      ]
+    }
+  ],
+  "rights": "游戏素材权利归 SHIFT UP、PROXIMA BETA 及相关权利人。公开再分发许可待核实。"
+}

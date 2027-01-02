@@ -70,8 +70,8 @@
     "calculationRule": "global-current",
     "expected": {
       "value": 5.510434315991394,
-      "firstActionText": "全不锁，洗词条名称",
-      "stateCount": 10,
+      "firstActionText": "首次改造，非空词条固定 11 阶，必须应用",
+      "stateCount": 11,
       "iterations": 2
     }
   },

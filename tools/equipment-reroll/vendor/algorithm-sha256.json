@@ -15,9 +15,15 @@
     "workerClient.js": "c5079f924732f5417c12773485a5ac98fb61401cfc2cd00f8360917df4500c93"
   },
   "integrationChanges": {
+    "calculationRules.js": {
+      "change": "Use current rules for missing and invalid settings. Keep explicit legacy records identifiable."
+    },
+    "engine.js": {
+      "change": "Track pristine boards separately, apply the fixed tier-11 first roll, expose the selected action's forecast."
+    },
     "calculator.worker.js": {
       "upstreamSha256": "f928e3cb98a985524559437060767529ab4cee24288ea4681114e295dd59c0ce",
-      "change": "route-only: add resourceSingle and compareSingle handlers; original solvers unchanged"
+      "change": "Add resourceSingle, compareSingle and resourceCharacter worker routes."
     }
   }
 }

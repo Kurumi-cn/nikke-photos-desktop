@@ -1,11 +1,34 @@
 {
   "repository": "https://github.com/zbxzbx98/zbxzbx98.github.io",
-  "commit": "4a2d9a5219919c3b88b7c1f9eff85ad8424e1d6b",
+  "commit": "074d22e79ec28a129e9d28d92d662c0788892a0e",
   "license": "MIT",
-  "originalSha256": "44bf8676d5fd2387056eb6368afdd4343c87c44be84fa23cc6c276e9b3b8e780",
-  "generatedSha256": "cfd8a0051979f585057cea47b5578e138b6a5753899cf62bca5cd757654d332a",
+  "files": {
+    "LICENSE": {
+      "originalSha256": "d903d2b2674bc0c30a9c58c83e22404d82459b7c4f28168d54614749425a4085"
+    },
+    "src/affix_solver.js": {
+      "originalSha256": "fc5ebbe65340851e40618ca6090a3081157e3d973c674ea64e988af8bcf02b92",
+      "output": "src/zbx/affix_solver.mjs",
+      "generatedSha256": "4de20ec37f5504ae7eecc826deeb9f49cb7cc74427eaa34ee43ca6c97578d23d"
+    },
+    "src/affix_4gear_solver.js": {
+      "originalSha256": "ec5ef4606eac9f43731e3436a99f45d362c3fb73a698a00e2c54e99c9d5e3eb5",
+      "output": "src/simulator/affix_4gear_solver.mjs",
+      "generatedSha256": "cf6e0fa21ce2a046744869ebc2777ec75780ac85f78b8881382a83c9f9903504"
+    },
+    "src/affix_allocation.js": {
+      "originalSha256": "51a3a0fbbfb83f4760ee0b6be9ac0f6268ad3386f03b177b29ebf51073fc51eb",
+      "output": "src/zbx/affix_allocation.mjs",
+      "generatedSha256": "bbc478e1b6899f69d56154bc015f4de1a7d19c4ebc817a4e87fd75673e52ea3a"
+    },
+    "src/affix_tier_ranges.js": {
+      "originalSha256": "299dd728143df4792004702a545a0c759e1276104491782bc31936519cf136f4"
+    },
+    "tests/affix.test.cjs": {
+      "originalSha256": "3a4a689df31a9a8e292ec6ecc00fa5fb53ea80e2213207e5416d31e3e6e1dd13"
+    }
+  },
   "changes": [
-    "CommonJS/CLI boundary converted to ESM export",
-    "output-only bandTierUsed telemetry"
+    "CommonJS imports and exports converted to static ESM"
   ]
 }

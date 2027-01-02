@@ -50,13 +50,13 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
   return (
     <div className="form">
       <div className="form-toolbar">
-        <span className="form-note">{t('改动即时生效并自动保存到本机；留空表示暂无该项数据')}</span>
+        <span className="form-note">{t('改动自动保存。同步器等级全档共用，其他项目可留空。')}</span>
         <span className="form-toolbar-actions">
           {hasStored ? (
             <button type="button" className="btn btn-sm" onClick={onClearStored}>{t('清空该角色数据')}</button>
           ) : null}
           {hasSample ? (
-            <button type="button" className="btn btn-sm" onClick={onRestoreSample}>{t('恢复示例数据')}</button>
+            <button type="button" className="btn btn-sm" onClick={onRestoreSample}>查看示例</button>
           ) : null}
         </span>
       </div>
@@ -68,8 +68,8 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
             onValidityChange={valid => reportValidity('等级（同步器）', valid)} label="等级（同步器）"
             value={synchroLevel}
             onChange={(next) => onSynchroLevelChange?.(next)}
-            rangeKey="synchro"
-            hint="全体妮姬共用，改动即同步"
+            rangeKey="synchro" restoreEmpty
+            hint="全档共用，留空后移开焦点会恢复已保存等级"
           />
           <NumField onValidityChange={valid => reportValidity('突破（星）', valid)} label="突破（星）" value={limit.grade} onChange={(v) => setLimit({ grade: v })} rangeKey="grade" />
           <NumField onValidityChange={valid => reportValidity('核心', valid)} label="核心" value={limit.core} onChange={(v) => setLimit({ core: v })} rangeKey="core" />
@@ -140,7 +140,6 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
           />
           <p className="form-hint">
             {isFavoriteSsr ? t('将使用该角色专属的珍藏品图标') : t('将按武器类型显示该角色的收藏品玩偶')}
-            {hasSample ? t('（示例档案含收藏品数据）') : ''}
           </p>
           <CubeEffect resourceId={cube.resourceId} />
         </section>
@@ -152,7 +151,7 @@ export default function CharacterForm({ character, value, onChange, synchroLevel
         </section>
         <section className="form-block form-block-wide">
           <h3>{t('四件装备与词条')}</h3>
-          <p className="hint">有词条的装备自动按 T10 计算，强化等级需单独填写。同件装备的词条不能重复，有词条时第一条必填。</p>
+          <p className="hint">有词条的装备自动按 T10 计算，强化等级可选填。同件装备的词条不能重复，有词条时第一条必填。</p>
           <EquipmentFields character={character} value={value} onPatch={set}/>
         </section>
       </div>

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import vm from 'node:vm'
+import {solve as upstream} from '../vendor/zbx/074d22e/src/affix_solver.js'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { solve } from '../src/zbx/affix_solver.mjs'
@@ -11,25 +11,25 @@ import { solveResourceSingle, compareResourceSingle, prepareSettings, encodeZbx,
 import { solveEquipment } from '../src/calculator/engine.js'
 
 const root=path.resolve(import.meta.dirname,'..')
-const original=fs.readFileSync(path.join(root,'vendor/zbx/affix_solver.upstream.cjs'),'utf8')
-const module={exports:{}}
-const requireShim=()=>{throw Error('unexpected require')};requireShim.main=undefined
-vm.runInNewContext(original,{module,require:requireShim,console})
-const upstream=module.exports.solve
 const plain=value=>JSON.parse(JSON.stringify(value))
 const line=(stat='空词条',tier=0,flagged=false,forceKeep=false)=>({stat,tier,flagged,forceKeep})
 const board=[line('防御力增加',1,true),line('攻击力增加',1),line()]
 const targets=[line('攻击力增加',1,true),line('优越代码伤害增加',1,true)]
-const base={scope:'single',strategy:'zbx-keys',calculationRule:'cn-legacy',p:0.1,initialInput:board,targetInput:targets}
+const base={scope:'single',strategy:'zbx-keys',calculationRule:'global-current',p:0.1,initialInput:board,targetInput:targets}
 
-test('MIT source is pinned; generated module changes packaging and output metadata only',()=>{
+test('all MIT sources are pinned and generated modules only change static packaging',()=>{
   const metadata=JSON.parse(fs.readFileSync(path.join(root,'vendor/zbx/source.json')))
-  assert.equal(crypto.createHash('sha256').update(original).digest('hex'),metadata.originalSha256)
-  assert.equal(fs.readFileSync(path.join(root,'src/zbx/affix_solver.mjs'),'utf8'),convertZbxSource(original))
-  assert.match(original,/return pImp > keyP/)
-  assert.match(original,/pImp <= keyP/)
-  const cache=path.resolve(root,'../../../codex temp/nikke-desktop/upstream-outpost/src/affix_solver.js')
-  if(fs.existsSync(cache))assert.equal(fs.readFileSync(cache,'utf8'),original)
+  assert.equal(metadata.commit,'074d22e79ec28a129e9d28d92d662c0788892a0e')
+  const sha=x=>crypto.createHash('sha256').update(x).digest('hex')
+  for (const [pathName,f] of Object.entries(metadata.files)) {
+    const raw=fs.readFileSync(path.join(root,'vendor/zbx/074d22e',pathName),'utf8').replace(/\r\n/g,'\n')
+    assert.equal(sha(raw),f.originalSha256)
+    if(!f.output)continue
+    const code=fs.readFileSync(path.join(root,f.output),'utf8').replace(/\r\n/g,'\n')
+    assert.equal(code,convertZbxSource(raw,pathName))
+    assert.equal(sha(code),f.generatedSha256)
+    assert.doesNotMatch(code,/require\(|new Function\(|eval\(/)
+  }
 })
 
 test('threshold, old/new draw rules, expected resources and actions match original zbx',()=>{
@@ -38,9 +38,8 @@ test('threshold, old/new draw rules, expected resources and actions match origin
     const options={epsilon:1e-9,maxIterations:10000,digits:6,ruleVersion,p}
     const expected=upstream(current,target,options)
     const actual=solve(current,target,options)
-    const {modelInfo,...numeric}=actual
-    assert.deepEqual(plain(numeric),plain(expected),`${current} ${target} ${ruleVersion} ${p}`)
-    if(ruleVersion==='global')assert.equal(modelInfo.bandTierUsed,true)
+    assert.deepEqual(plain(actual),plain(expected),`${current} ${target} ${ruleVersion} ${p}`)
+    assert.equal(actual.approx,false)
     if(p===1){assert.ok(Math.abs(actual.expected.withKeysStone-actual.expected.stoneOnly)<1e-7);assert.equal(actual.expected.withKeysKeys,0);assert.ok(!/(^|,)s[1-3]/.test(actual.action))}
   }
 })
@@ -52,7 +51,7 @@ test('adapter preserves permanent-lock unlock and key-lock action material',asyn
   assert.ok(result.resources.keys>0)
   assert.ok(result.resources.stones<result.zbx.stoneOnly)
   assert.deepEqual(describeZbxAction('S2,xg',[]),'使用石头永久锁定 2 号位 → 变更词条效果（洗名称）')
-  assert.match(result.settings.ruleNote,/不同于 Workshop/)
+  assert.match(result.settings.ruleNote,/同栏同效果同档位/)
   assert.deepEqual(encodeZbx(board,prepareSettings(base)),{current:'1fy1,0gj1,0wd0',target:'gj1,uy1'})
 })
 
@@ -112,7 +111,7 @@ test('stone/key tradeoffs stay separate, and identical p/rule/targets reach both
   const dep={workshopSolve:async()=>({exactSolution:{value:20,firstActionText:'基准'}}),zbxSolve:(current,target,options)=>{
     calls.push({current,target,options:structuredClone(options)})
     const after=current.includes('uy')
-    return {expected:{stoneOnly:20,withKeysStone:after?9:10,withKeysKeys:after?2:1},action:'xg',preUnlock:[],stoneOnlyAction:'xg',stoneOnlyPreUnlock:[],modelInfo:{bandTierUsed:true},iterations:{},stateCount:1}
+    return {expected:{stoneOnly:20,withKeysStone:after?9:10,withKeysKeys:after?2:1},action:'xg',preUnlock:[],stoneOnlyAction:'xg',stoneOnlyPreUnlock:[],approx:false,iterations:{},stateCount:1}
   }}
   const result=await compareResourceSingle({...base,beforeInput:board,afterInput:[line('攻击力增加',1),line('优越代码伤害增加',1),line()]},()=>{},dep)
   assert.deepEqual(result.delta,{stones:-1,keys:1})
@@ -121,14 +120,14 @@ test('stone/key tradeoffs stay separate, and identical p/rule/targets reach both
   assert.equal('score' in result,false)
 })
 
-test('impossible constraints, solver failure, non-convergence and band fallback produce no comparison',async()=>{
+test('impossible constraints, solver failure, non-convergence and unmarked or grouped results produce no comparison',async()=>{
   const invalid=[line('攻击力增加',1,false,true),line(),line()]
   await assert.rejects(compareResourceSingle({...base,strategy:'workshop-stone',targetInput:[line('攻击力增加',10,true)],beforeInput:invalid,afterInput:invalid}),/低于目标/)
   await assert.rejects(solveResourceSingle(base,()=>{},{workshopSolve:async()=>{throw Error('基准失败')}}),/基准失败/)
-  await assert.rejects(solveResourceSingle(base,()=>{},{zbxSolve:(cur,target,options)=>solve(cur,target,{...options,maxIterations:0})}),/未在 0 轮内收敛/)
-  const fixed={...base,calculationRule:'global-current'}
-  const raw=solve('0wd0,0wd0,0wd0','gj1',{ruleVersion:'global',bandTier:false})
-  assert.throws(()=>assertZbxResult(raw,prepareSettings(fixed)),/退化/)
+  const complex={...base,targetInput:[line('攻击力增加',11),line('优越代码伤害增加',11),line('最大装弹数增加',11)]}
+  await assert.rejects(solveResourceSingle(complex,()=>{},{workshopSolve:async()=>({exactSolution:{value:20}}),zbxSolve:(cur,target,options)=>solve(cur,target,{...options,maxIterations:1})}),/未收敛/)
+  const raw=solve('0wd0,0wd0,0wd0','gj1',{ruleVersion:'global'})
+  for(const approx of [undefined,true])assert.throws(()=>assertZbxResult({...raw,approx}),/精确分档/)
   let count=0
-  await assert.rejects(compareResourceSingle({...base,beforeInput:board,afterInput:board},()=>{},{zbxSolve:()=>{if(++count===2)throw Error('后盘面计算失败');return {expected:{stoneOnly:1,withKeysStone:1,withKeysKeys:0},action:'xg',preUnlock:[],stoneOnlyAction:'xg',stoneOnlyPreUnlock:[],modelInfo:{bandTierUsed:true}}}}),/后盘面计算失败/)
+  await assert.rejects(compareResourceSingle({...base,beforeInput:board,afterInput:board},()=>{},{zbxSolve:()=>{if(++count===2)throw Error('后盘面计算失败');return {expected:{stoneOnly:1,withKeysStone:1,withKeysKeys:0},action:'xg',preUnlock:[],stoneOnlyAction:'xg',stoneOnlyPreUnlock:[],approx:false}}}),/后盘面计算失败/)
 })

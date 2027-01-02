@@ -5,8 +5,8 @@ import IncompleteEquipmentNotice from './IncompleteEquipmentNotice.jsx'
 //
 // 筛选与分组网格照搬「我的妮姬」页（同一批候选：四件装备齐的角色），属性按钮直接
 // 复用 myNikke.css 的 .mn-element 样式，保证两处观感一致；
-// 点一下选入、再点一下移出——即时生效，没有「确定/取消」，关掉弹窗就是完成。
-import { useMemo, useState } from 'react'
+// 名单和署名仅在点击完成后提交。
+import { useEffect, useMemo, useState } from 'react'
 import FilterBar from './FilterBar.jsx'
 import { t } from '../lib/i18n.js'
 import { TAXONOMY, applyFilters, assetUrl, countActiveFilters, displayName, findCharacter, iconFor } from '../lib/roster.js'
@@ -25,9 +25,18 @@ const ELEMENT_BUTTONS = ELEMENT_ORDER.map((label) => {
 })
 
 export default function EditTableDialog({
-  characters, records, suspendedCharacters = [], selectedCodes, credit, onToggle, onAdd, onClear, onCreditChange, onClose,
+  characters, records, suspendedCharacters: pending = [], selectedCodes: initialCodes, credit: initialCredit, onApply, onClose,
 }) {
   const cnRevision = useCnRosterRevision()
+  const [selectedCodes, setSelectedCodes] = useState(initialCodes)
+  const suspendedCharacters = pending.filter(character => selectedCodes.includes(character.nameCode))
+  const [credit, onCreditChange] = useState(initialCredit)
+  const onToggle = code => setSelectedCodes(prev => prev.includes(code) ? prev.filter(id => id !== code) : [...prev, code])
+  useEffect(() => {
+    const escape = event => { if (event.key === 'Escape' && !event.defaultPrevented) onClose() }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [onClose])
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(NO_SELECTION)
   const [toggles, setToggles] = useState(DEFAULT_TOGGLES)
@@ -217,7 +226,7 @@ export default function EditTableDialog({
               className="btn btn-sm"
               disabled={!unselectedCodes.length}
               title={t('按显示顺序追加当前结果中未选的角色')}
-              onClick={() => onAdd(unselectedCodes)}
+              onClick={() => setSelectedCodes([...selectedCodes, ...unselectedCodes])}
             >
               {t('全选当前结果')}
             </button>
@@ -228,7 +237,7 @@ export default function EditTableDialog({
             className="btn btn-sm"
             disabled={selectedCodes.length === 0}
             title={selectedCodes.length === 0 ? t('还没有选中任何角色') : t('把已选角色全部移出表格')}
-            onClick={onClear}
+            onClick={() => setSelectedCodes([])}
           >
             {t('清空全部选中')}
           </button>
@@ -281,7 +290,8 @@ export default function EditTableDialog({
 
         <div className="dlg-foot et-foot">
           <span className="et-foot-note">{t('已选 {count} 名 · 点选顺序即表格行序', { count: selectedCodes.length })}</span>
-          <button type="button" className="btn btn-primary" onClick={onClose}>{t('完成')}</button>
+          <button type="button" className="btn" onClick={onClose}>取消</button>
+          <button type="button" className="btn btn-primary" onClick={() => onApply(selectedCodes, credit)}>{t('完成')}</button>
         </div>
       </div>
     </div>

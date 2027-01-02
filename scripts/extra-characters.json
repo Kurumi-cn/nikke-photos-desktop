@@ -17,12 +17,17 @@
     "原版贝洛塔3007/c060保留；新变体无已核实国服/珍藏品/超标准标记；当前技能图标目录未含63，保持既有可选图标缺失路径，不套用原版技能图标。",
     "2026-10-25：用户要求更换为其提供的贝洛塔：南瓜女巫 (1).png，原始2048×2048透明PNG原字节复制为c063.png；当前引用已切换，旧Enikk webp仅保留历史兼容，不作为默认立绘。"
   ],
-  "revision": "2026-12-12",
+  "revision": "2027-01-01",
   "skillIcons": {
     "34": {
       "skill1": "generic/icn_skill_damage_01.png",
       "skill2": "generic/icn_skill_atkup_01.png",
       "burst": "burst/c034.webp"
+    },
+    "474": {
+      "skill1": "generic/icn_skill_atkup_01.png",
+      "skill2": "generic/icn_skill_heal_01.png",
+      "burst": "burst/c474.webp"
     },
     "522": {
       "skill1": "generic/icn_skill_heal_01.png",
@@ -178,6 +183,31 @@
       "element": "Wind",
       "class": "Attacker",
       "corporation": "ELYSION"
+    },
+    {
+      "nameCode": "5191",
+      "resourceId": "474",
+      "nameCn": "桃乐丝：女神",
+      "nameEn": "Dorothy: Goddess",
+      "aliases": [
+        "桃樂絲：女神",
+        "桃乐丝·女神",
+        "桃乐丝女神"
+      ],
+      "avatar": "avatars/si_c474_00_s.webp",
+      "artworks": [
+        {
+          "id": "default",
+          "label": "默认",
+          "file": "c474.webp"
+        }
+      ],
+      "use_burst_skill": "Step2",
+      "weapon_type": "SMG",
+      "original_rare": "SSR",
+      "element": "Water",
+      "class": "Supporter",
+      "corporation": "PILGRIM"
     }
   ]
 }

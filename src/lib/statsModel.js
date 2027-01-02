@@ -38,11 +38,24 @@ export const elementRankOf = (raw) => {
   return index === -1 ? ELEMENT_ORDER.length : index
 }
 
+// 旧版详情页会为没有养成数据的角色单独写入立绘位置。保留展示偏好，但不计作录入。
+export function hasTrainingRecord(record) {
+  if (!record) return false
+  if (!record.artwork && record.panelScale == null) return true
+  return Object.keys(record).some(key => !['artwork', 'panelScale', 'updatedAt'].includes(key))
+}
+
+export function validRoll(line) {
+  if (!line || !Number.isInteger(line.level) || line.level < 1 || line.level > 15) return false
+  const expected = AFFIX_TIER_VALUES[line.functionType]?.[line.level - 1]
+  return Number.isFinite(expected) && Number.isFinite(line.value) && Math.abs(expected - line.value) < 1e-6
+}
+
 /** 待选条件：四件装备都已录入（4 个槽位均存在且至少各有一行有效词条） */
 export const isFullyRecorded = (record) => {
   const equipment = record?.equipments
   if (!Array.isArray(equipment) || equipment.length < 4) return false
-  return equipment.slice(0, 4).every((slot) => Array.isArray(slot) && slot.some((line) => line && line.functionType))
+  return equipment.slice(0, 4).every((slot) => Array.isArray(slot) && slot.some(validRoll))
 }
 
 /**
@@ -57,10 +70,10 @@ export const buildCharacterStats = (record) => {
   for (const slot of equipment) {
     if (!Array.isArray(slot)) continue
     for (const line of slot) {
-      if (!line || !line.functionType || !AFFIX_TIER_VALUES[line.functionType]) continue
+      if (!validRoll(line)) continue
       const acc = byFunction[line.functionType] || (byFunction[line.functionType] = { value: 0, level: 0 })
-      acc.value += Number(line.value) || 0
-      acc.level += Number(line.level) || 0
+      acc.value += line.value
+      acc.level += line.level
     }
   }
   const tierScore = Object.values(byFunction).reduce((sum, acc) => sum + acc.level, 0)

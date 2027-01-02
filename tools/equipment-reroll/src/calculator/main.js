@@ -1,8 +1,10 @@
+import { appendForecast } from '../planning/preview.js'
+import { appendBudget } from '../planning/budget.js'
 import { storageKey } from '../calculator-profile.js'
 const CALCULATOR_RUN_RECORDS_KEY = storageKey(LEGACY_RUN_RECORDS_KEY);
 // Desktop adaptation: isolated manual calculator; no extension storage, account snapshots, or roster writes.
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { validateInputs, TIER_PROBS, STAT_NAMES, STAT_TIER_VALUES, isTargetCode, targetIndexFromCode, exactActionDescription, statTierBasisPoints, statTierText } from "./engine.js";
+import { validateInputs, candidateSlotLabel, STAT_NAMES, STAT_TIER_VALUES, isTargetCode, targetIndexFromCode, exactActionDescription, statTierBasisPoints, statTierText } from "./engine.js";
 import { runCalculatorWorker } from "./workerClient.js";
 import "./calculator.css";
 import { createRunRecordsWorkbook } from "./exportWorkbook.js";
@@ -14,6 +16,7 @@ import {
 import {
   CALCULATOR_RUN_RECORDS_KEY as LEGACY_RUN_RECORDS_KEY,
   listRunRecords,
+  recordRuleLabel,
   normalizeRunRecordStore,
   sortRunRecords,
   upsertRunRecord,
@@ -31,7 +34,7 @@ import {
 } from "./policyTree.js";
 import { unavailableStatsForRow } from "./statOptions.js";
 import { summarizeEquipmentEffects } from "./equipmentEffectOverview.js";
-import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } from "./calculationRules.js";
+import { CALCULATION_RULES, calculationRuleLabel } from "./calculationRules.js";
 
 "use strict";
 
@@ -57,7 +60,6 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
     const app = document.querySelector("#app");
     const initialRows = document.querySelector("#initial-rows");
     const targetRows = document.querySelector("#target-rows");
-    const calculationRuleSelect = document.querySelector("#calculation-rule");
     const calculateButton = document.querySelector("#calculate");
     const resetButton = document.querySelector("#reset");
     const message = document.querySelector("#message");
@@ -111,13 +113,13 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
 
 
     function selectedCalculationRule() {
-      return normalizeCalculationRule(calculationRuleSelect.value);
+      return CALCULATION_RULES.GLOBAL_CURRENT;
     }
 
     function defaultDetails(calculationRule = selectedCalculationRule()) {
       const ruleLine = calculationRule === CALCULATION_RULES.CN_LEGACY
         ? "• 旧规则：采用原始抽取概率，每次洗练结果直接覆盖当前词条。"
-        : "• 新规则：不会出现与当前完全相同的效果与数值；看到候选后可选择覆盖或保留原词条。";
+        : "• 新规则：同一栏不会重复相同效果与数值，空栏仍可能重复。可采用或保留，首次改造固定 11 阶且必须应用。";
       return [
         "使用说明",
         "=".repeat(36),
@@ -238,12 +240,12 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
     function renderRunRecords() {
       const records = sortRunRecords(listRunRecords(runRecordStore), resultsSortSelect.value);
       savedResultsCount.textContent = records.length
-        ? `已保存 ${records.length} 名妮姬的最后一次结果`
+        ? `已保存 ${records.length} 条结果`
         : "尚无已保存结果";
       downloadAllResultsButton.disabled = records.length === 0;
 
       if (!records.length) {
-        savedResultsList.innerHTML = '<p class="saved-results-empty">每名妮姬成功运行后，这里会保留其最后一次目标条件和最优结果。</p>';
+        savedResultsList.innerHTML = '<p class="saved-results-empty">在四件全局或独立模式计算成功后，保留最近一次结果。旧规则记录单独保留。</p>';
         return;
       }
 
@@ -252,7 +254,7 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
           <div class="saved-result-heading">
             <div>
               <h3 class="saved-result-name">${escapeHtml(record.characterName || "未知妮姬")}</h3>
-              <div class="saved-result-meta">${record.mode === "global" ? "全局" : "独立"} · ${escapeHtml(formatSavedAt(record.savedAt))}</div>
+              <div class="saved-result-meta">${record.mode === "global" ? "全局" : "独立"} · ${recordRuleLabel(record)}${record.archived ? "（历史值）" : ""} · ${escapeHtml(formatSavedAt(record.savedAt))}</div>
             </div>
             <div class="saved-result-cost">约 ${Number(record.totalExpectedCost || 0).toFixed(1)} 颗石头</div>
           </div>
@@ -284,11 +286,13 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
 
     async function saveRunRecord(record) {
       try {
-        runRecordStore = upsertRunRecord(runRecordStore, record);
-        await writeStoredRunRecords(runRecordStore);
+        const next = upsertRunRecord(runRecordStore, record);
+        await writeStoredRunRecords(next);
+        runRecordStore = next;
         renderRunRecords();
       } catch (error) {
         console.error("保存妮姬测试结果失败", error);
+        showMessage("计算完成，但结果未能保存，请检查本地存储空间。", true);
       }
     }
 
@@ -420,7 +424,7 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
         setInlineOptimalResult(output, "开始计算后显示。", true);
       });
       const useGlobalMode = mode === "global" && characterSelect.value !== "current";
-      calculationModeSelect.value = useGlobalMode ? "global" : "equipment";
+      calculationModeSelect.value = useGlobalMode ? "global" : mode === "dynamic" ? "dynamic" : "equipment";
       globalTargetMode.hidden = !useGlobalMode;
       targetPresetSelect.hidden = useGlobalMode || characterSelect.value === "current";
       globalTargetPresetSelect.hidden = !useGlobalMode || characterSelect.value === "current";
@@ -793,7 +797,9 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
 
       const note = document.createElement("p");
       note.className = "policy-stage-note";
-      note.textContent = isCandidateStage
+      note.textContent = policyData.records[stateIndex].state.first
+        ? "首次改造结果必须采用。以下列出各分支的概率，所有非空词条固定为 11 阶。"
+        : isCandidateStage
         ? "以下仅列出会进入新状态的单次洗练结果；未列出的结果不会改变盘面，需要重复本阶段。"
         : "以下概率表示反复执行本阶段操作后，最终进入各分支的概率。";
       wrap.append(note);
@@ -922,19 +928,6 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
       return actionIndex >= 0 ? record?.actions?.[actionIndex] || null : null;
     }
 
-    function candidateTierValues(exactSolution, candidateSlot) {
-      if (!isTargetCode(candidateSlot.code)) return [];
-      const target = exactSolution.model.targets[targetIndexFromCode(candidateSlot.code)];
-      const tiers = [];
-      TIER_PROBS.forEach((weight, index) => {
-        const tier = index + 1;
-        if (weight === candidateSlot.tierWeight && (tier >= target.minimumTier) === candidateSlot.ok) {
-          tiers.push(tier);
-        }
-      });
-      return tiers;
-    }
-
     function candidateBranchConditionRows(exactSolution, stateIndex, branch) {
       const policyData = exactSolution.policyData;
       const currentState = policyData.records[stateIndex]?.state;
@@ -943,23 +936,20 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
         return exactBranchConditionRows(branch.state, exactSolution.model);
       }
 
+      const initial = stateIndex === policyData.startIndex ? currentState : null;
       const candidateStates = branch.mergedStates || [branch.state];
       return currentState.slots.map((_, slotIndex) => {
         const groups = new Map();
         candidateStates.forEach(candidateState => {
           const candidateSlot = candidateState?.slots?.[slotIndex];
           if (!candidateSlot) return;
-          if (!isTargetCode(candidateSlot.code)) {
-            groups.set("X", { label: "非目标/空词条", tiers: new Set(), target: false });
-            return;
-          }
-          const target = exactSolution.model.targets[targetIndexFromCode(candidateSlot.code)];
+          const { name, tiers } = candidateSlotLabel(exactSolution.model, candidateSlot, initial, action, slotIndex);
           const group = groups.get(candidateSlot.code) || {
-            label: target.name,
+            label: name,
             tiers: new Set(),
-            target: true,
+            target: isTargetCode(candidateSlot.code),
           };
-          candidateTierValues(exactSolution, candidateSlot).forEach(tier => group.tiers.add(tier));
+          tiers.forEach(tier => group.tiers.add(tier));
           groups.set(candidateSlot.code, group);
         });
         const values = [...groups.values()];
@@ -985,6 +975,7 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
     }
 
     function clearScopedOptimalResult(control) {
+      if (control.closest("#compare-panel, .wash-edit")) return;
       setResult("条件已更改，请重新计算。", true);
       setDetails(defaultDetails());
       showMessage("");
@@ -1202,7 +1193,20 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
           : "var(--muted)";
     }
 
+    const workshopPlan = document.createElement('div');
+    workshopPlan.id = 'workshop-plan';
+    result.before(workshopPlan);
+    function showWorkshopPlan(items) {
+      const active = items.filter(item => !item.skipped && item.exactSolution);
+      const stones = active.reduce((sum, item) => sum + item.exactSolution.value, 0);
+      for (const { label, exactSolution } of active) {
+        appendForecast(workshopPlan, exactSolution.preview, (label ? label + ' · ' : '') + '下一洗', {local:!!label});
+      }
+      appendBudget(workshopPlan, { stones, keys:0 });
+    }
+
     function setResult(text, isEmpty = false) {
+      workshopPlan.replaceChildren();
       result.textContent = text;
       result.classList.toggle("empty-result", isEmpty);
     }
@@ -1265,25 +1269,6 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
       activateOutputTab("result");
     }
 
-    function handleCalculationRuleChange() {
-      calculationRuleSelect.value = selectedCalculationRule();
-      characterExactSolutionCache.clear();
-      setInlineOptimalResult(classicOptimalResult, "开始计算后显示。", true);
-      characterEquipmentMode.querySelectorAll(".equipment-optimal-result").forEach(output => {
-        setInlineOptimalResult(output, "开始计算后显示。", true);
-      });
-      characterEquipmentMode.querySelectorAll(".global-assignment-output").forEach(output => {
-        output.textContent = "运行全局测试后显示。";
-      });
-      if (calculationModeSelect.value === "global") {
-        globalTargetStatus.textContent = "计算模式已切换，请重新开始计算。";
-      }
-      setResult(`已切换为${calculationRuleLabel(selectedCalculationRule())}，请重新开始计算。`, true);
-      setDetails(defaultDetails());
-      showMessage("");
-      activateOutputTab("result");
-    }
-
     function readRows(container) {
       return [...container.querySelectorAll(".form-row")].map(row => ({
         stat: row.querySelector(".stat-select").value,
@@ -1301,12 +1286,12 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
     }
     function setCalculating(isCalculating) {
       app.setAttribute("aria-busy", String(isCalculating));
-      [...app.querySelectorAll("button, input, select")].forEach(control => {
+      document.querySelectorAll("#app button, #app input, #app select, #collection-select, #reroll-draft, #resource-strategy").forEach(control => {
         if (control === downloadAllResultsButton) return;
         if (isCalculating) {
           control.dataset.wasDisabled = control.disabled ? "1" : "0";
           control.disabled = true;
-        } else {
+        } else if (control.dataset.wasDisabled !== undefined) {
           control.disabled = control.dataset.wasDisabled === "1";
           delete control.dataset.wasDisabled;
         }
@@ -1552,6 +1537,7 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
         const detailsText = buildGlobalConditionDetails(characterName, bestResult, config.conditions);
         setResult(resultText);
         setDetails(detailsText);
+        showWorkshopPlan(bestResult.equipmentResults);
         cacheCharacterExactSolutions(selectedCharacterKey(), "global", bestResult.equipmentResults);
         await saveRunRecord(buildGlobalRunRecord({
           characterName,
@@ -1795,6 +1781,7 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
         const detailsText = buildCharacterBatchDetails(characterName, equipmentResults);
         setResult(resultText);
         setDetails(detailsText);
+        showWorkshopPlan(equipmentResults);
         cacheCharacterExactSolutions(selectedCharacterKey(), "equipment", equipmentResults);
         await saveRunRecord(buildIndependentRunRecord({
           characterName,
@@ -1852,6 +1839,7 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
           setBatchProgress(percent, text);
         });
         setResult(buildExactResultOutput(exactSolution, targetInput));
+        showWorkshopPlan([{exactSolution}]);
         renderInlineOptimalResult(classicOptimalResult, exactSolution);
         setDetails(buildDetailsOutput({ exactSolution, formulaResult }));
         activateOutputTab("result");
@@ -1891,7 +1879,6 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
         activateOutputTab(nextName, true);
       });
     });
-    calculationRuleSelect.addEventListener("change", handleCalculationRuleChange);
     calculateButton.addEventListener("click", runAlgorithmTest);
     resetButton.addEventListener("click", resetAll);
     collectionSelect.addEventListener("change", () => {
@@ -1937,10 +1924,10 @@ import { CALCULATION_RULES, calculationRuleLabel, normalizeCalculationRule } fro
     resultsSortSelect.addEventListener("change", renderRunRecords);
 
 
-// Desktop-only state adapter; the solver and its probability model are unchanged.
+// Keep all drafts, results and imports on the isolated tool origin.
 import { installDesktopState } from '../desktop-state.js';
 await installDesktopState({
-  app, initialRows, targetRows, collectionSelect, calculationModeSelect, calculationRuleSelect,
+  app, initialRows, targetRows, collectionSelect, calculationModeSelect,
   characterEquipmentMode, globalConditionRows, readRows, fillRows, readCharacterEquipmentInputs,
   refreshCharacterSelect, setCalculationMode, setEquipmentSkipped, addGlobalCondition, loadRunRecords,
   clearImportedOutputs() {
@@ -1956,9 +1943,9 @@ await installDesktopState({
 });
 import { installStrategyUI } from '../strategy/ui.js';
 installStrategyUI({
-  app,initialRows,targetRows,collectionSelect,calculationRuleSelect,calculateButton,
+  app,initialRows,targetRows,collectionSelect,calculateButton,
   characterEquipmentMode,readCharacterEquipmentInputs,calculationModeSelect,setCalculationMode,
-  clearGlobalPlanOutputs,
+  clearGlobalPlanOutputs,renderEquipmentEffectOverview,
   readRows,fillRows,createRows,setCalculating,setBatchProgress,showMessage,
   clearSingleOutput() {
     setInlineOptimalResult(classicOptimalResult,'盘面已更新，请重新计算。',true);
@@ -1966,3 +1953,4 @@ installStrategyUI({
     setDetails(defaultDetails());
   },
 });
+parent.postMessage({type:'nikke-tools:ready'}, location.protocol === 'nikke:' ? 'nikke://app' : location.origin);

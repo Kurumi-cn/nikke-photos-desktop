@@ -17,6 +17,7 @@ Phase 3-C: 버프 관리자
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import math
@@ -334,12 +335,16 @@ _STAT_TO_BUFF: dict[str, str] = {
 _DIRECT_READ_STATS = frozenset([
     "cover_hp_pct",          # cover_max_hp()
     "heal_received_pct",     # heal_received_mult()
+    "outgoing_heal_pct",     # outgoing_heal_mult() — 렐릭 힐링 큐브
     "next_shield_hp_pct",    # take_next_shield_amp()
     "invincible", "undying", "stealth", "cover_disabled",   # has_live_stat()
     "shield_invincible",     # has_live_stat() — absorb_shield()가 보호막의 시전자를 본다
     "received_dmg_split_even",   # split_group() — 보스 공격 한 발을 집단이 나눠 진다
     "hp_only_caster_based_pct",  # effective_max_hp() — 렐릭 베젤 큐브
 ])
+
+# 최대 체력과 함께 **현재 체력도 올리는** 버프 stat (「최대 체력만」·`max_hp_from_max_hp_pct`는 따로 처리)
+_HP_WITH_CURRENT_STATS = frozenset(["max_hp_pct", "hp_caster_based_pct", "hp_copy"])
 
 # 크리확률로 합산되는 stat 집합 (백분율 → 확률 환산 후 기본 15%와 합연산)
 _CRIT_RATE_STATS = {"crit_rate", "normal_atk_crit_rate"}
@@ -693,6 +698,9 @@ class ActiveBuff:
                                       # effective_max_hp가 자기를 다시 부르는 재귀가 된다 —
                                       # 보호막(`shield_per_target`)과 같이 부여 시점 스냅샷으로 둔다.
 
+    superseded: bool = False          # 재발동이 대상을 새로 고른 뒤 **남은 시간만 이어 가는** 이전 대상 몫.
+                                      # `_reselect_lazy_targets()` 참고. 만료해도 상태 해제 이벤트를 내지 않는다.
+
     uid: int = field(default_factory=lambda: next(_AB_SEQ))
     # 이 인스턴스의 고유 식별자.
     #
@@ -752,6 +760,8 @@ class BuffManager:
         # 짝 공격이 한 발씩 중첩을 얹는 구조라 **시간에 펼쳐야** 한다 — 한 시점에
         # 몰아 쏘면 램프 전체가 풀버스트 경계 밖으로 밀린다(사쿠라 : 블룸 인 서머).
         self._ramp_pending: list[tuple[float, dict, str, int]] = []
+        # 시전 뒤 늦게 적중하는 효과(`cast_delay`) 대기열: (적중 시각, 효과, 시전자)
+        self._cast_pending: list[tuple[float, dict, str]] = []
 
         # tick_interval instant 효과별 타이머: id(effect) → (caster, next_t, expires_at)
         self._instant_timers: dict[int, tuple[str, float, float]] = {}
@@ -765,6 +775,8 @@ class BuffManager:
         # 같은 시전자가 같은 시각에 같은 target으로 건 효과들이 대상을 공유한다.
         # `_resolve_lazy()` 참조 (블랑 `쇼타임` 불굴 ↔ 최대 체력)
         self._lazy_target_cache: dict[tuple[str, float, str], list[str]] = {}
+        # 재발동으로 대상을 다시 고르는 중인 버프 — 다음 `get_buffs()`가 맨 앞에서 확정한다
+        self._reselecting: list[ActiveBuff] = []
 
         # 이벤트별 발동 횟수 (hit_count, burst_cast_count 등 추적용)
         self._event_counts: dict[str, dict[str, int]] = {}  # caster → {event_key: count}
@@ -1046,10 +1058,10 @@ class BuffManager:
         항상 붙는다** — 모든 큐브의 두 번째 스킬이 같기 때문이다. 큐브 이름으로 고른
         효과는 그 위에 추가된다.
 
-        `unsupported`가 달린 항목(계산기 미구현 stat·조건부 발동)은 등록하지 않는다.
+        `unsupported`가 달린 항목(계산기 미구현 stat)은 등록하지 않는다.
         `cube.json`이 데이터는 다 갖고 있되 엔진이 못 다루는 것을 명시한 표시다.
 
-        엔트리의 `type`·`timing`·`max_stack`을 그대로 따른다. 없으면 `battle_start` 상시 버프다 —
+        엔트리의 `type`·`timing`·`max_stack`·`duration`을 그대로 따른다. 없으면 `battle_start` 상시 버프다 —
         대부분의 큐브가 그렇지만, 택티컬 베어 큐브(10발 사격 시 탄환 충전)처럼
         `type: instant` + 트리거 타이밍으로 오는 것도 있다. instant는 duration이 없다
         (`parsed_skills.json`의 instant와 같은 모양이어야 타임라인 핸들러가 받는다).
@@ -1087,7 +1099,8 @@ class BuffManager:
                 eff["scaling"] = entry["scaling"]
             if eff["type"] == "buff":
                 eff["polarity"] = "beneficial"
-                eff["duration"] = None
+                # 지속시간이 있는 큐브(렐릭 어시스터 큐브 — 체력 20% 이하일 때 20초)만 `duration`이 온다. 없으면 영구
+                eff["duration"] = entry.get("duration")
                 # 전투 시작이 아닌 트리거로 쌓이는 큐브(렐릭 베젤 큐브 — 풀 버스트 시작마다 1중첩)
                 if entry.get("max_stack"):
                     eff["max_stack"] = entry["max_stack"]
@@ -1410,6 +1423,7 @@ class BuffManager:
                     raw_delta = ref_val
             delta = raw_delta if stat == "debuff_stack_add" else -raw_delta
             target_chars = self._resolve_target(eff.get("target", "self"), caster)
+            stacked_dots = []
             for ab in self._active:
                 if target_name:
                     # 특정 버프명 지정: 이름 일치 여부로 필터
@@ -1444,6 +1458,17 @@ class BuffManager:
                             "activate", ab.effect["name"], ab.caster, tgt,
                             t, ab.expires_at, new_val, ab.effect.get("stat"),
                         )
+                if stat == "debuff_stack_add" and id(ab.effect) in self._dot_timers:
+                    stacked_dots.append(ab)
+            # **지속 대미지의 중첩을 올리면 그 자리에서 한 틱이 들어가고, 다음 틱은 거기서 다시 센다**
+            # (미하라 : 본딩 체인 `타이트` → `사슬 감기`. DILDORO 2026-11-14). 상한에 닿은 뒤에도 같다 —
+            # 중첩이 늘지 않을 뿐 재부여는 일어난다.
+            for ab in stacked_dots:
+                dot_caster, _, dot_end = self._dot_timers[id(ab.effect)]
+                if self._damage_handler:
+                    self._damage_handler(ab.effect, dot_caster, t)
+                self._dot_timers[id(ab.effect)] = (
+                    dot_caster, t + ab.effect.get("tick_interval", 1.0), dot_end)
             return
 
         # debuff_cleanse: 대상의 harmful 버프 제거 (harmful_irremovable은 제거 불가)
@@ -1751,6 +1776,9 @@ class BuffManager:
                                 self._activate(eff, caster, t)
                         else:
                             self._activate(eff, caster, t, suppress_event=not cond_met)
+                    elif eff.get("cast_delay"):
+                        # 시전 뒤 N초에 적중한다 — 조건도 그때 본다(`tick`이 꺼낸다)
+                        self._cast_pending.append((t + float(eff["cast_delay"]), eff, caster))
                     elif self._condition_ok(eff["trigger"].get("condition", []), caster, t, eff):
                         self._activate(eff, caster, t)
                     break
@@ -2600,7 +2628,7 @@ class BuffManager:
         bonus_flat = 0.0
         for ab in self._active:
             stat = ab.effect.get("stat", "")
-            if name not in (ab.target_chars or []):
+            if name not in (ab.target_chars or []) or not self._holds_now(ab, name):
                 continue
             if stat in ("max_hp_pct", "max_hp_only_pct"):
                 val = self._get_value(ab.effect, ab, name)
@@ -2611,6 +2639,12 @@ class BuffManager:
                 val = self._get_value(ab.effect, ab, name)
                 if val is not None:
                     bonus_flat += caster_base_hp * val / 100.0
+            elif stat == "hp_copy":
+                # `copy_from` 원본의 **버프 제외 기본** 최대 체력 N% (hp_caster_based_pct와 같은 층)
+                src = self._copy_source(ab)
+                val = self._get_value(ab.effect, ab, name)
+                if src is not None and val is not None:
+                    bonus_flat += self.state.get("base_stats", {}).get(src, {}).get("hp", 0.0) * val / 100.0
             elif stat == "max_hp_from_max_hp_pct":
                 # 부여 시점에 확정한 절대값을 그대로 쓴다 (`ActiveBuff.hp_bonus_flat`).
                 # 여기서 effective_max_hp(ab.caster)를 다시 부르면 시전자가 자기 대상일 때 재귀다.
@@ -2831,6 +2865,13 @@ class BuffManager:
         회복 경로(힐 instant·흡혈)가 회복량에 곱한다. 버프가 없으면 정확히 1.0이라 곱해도
         부동소수점이 안 흔들린다."""
         return max(0.0, 1.0 + self._live_sum(name, "heal_received_pct", t) / 100.0)
+
+    def outgoing_heal_mult(self, name: str, t: float) -> float:
+        """name이 **주는** 체력 회복량 배율 — `1 + outgoing_heal_pct 합 / 100`, 0 아래로는 안 내려간다.
+
+        받는 쪽 배율(`heal_received_mult`)과 따로 곱한다(⬜ 인게임 미확인, docs/DATA_VERIFY.md).
+        「주는 쪽」은 `event:heal_received`의 `heal_source`와 같다 — 흡혈은 때린 본인이다."""
+        return max(0.0, 1.0 + self._live_sum(name, "outgoing_heal_pct", t) / 100.0)
 
     # ── 보스가 건 효과 (보스 패턴 `debuff` · attack `debuffs` · buff `received_dmg_pct`) ──
     #
@@ -3338,6 +3379,9 @@ class BuffManager:
         max_hp = self.effective_max_hp(name)
         if max_hp <= 0:
             return
+        if hp > max_hp:
+            # 조건부 최대 체력 버프가 꺼지면 최대치가 내려간다 — 만료(`tick`)와 같이 현재 체력도 잘린다
+            hp = self.state["hp"][name] = max_hp
         prev_pct = self.state["hp_pct"].get(name)
         new_pct = hp / max_hp * 100.0
         self.state["hp_pct"][name] = new_pct
@@ -3821,9 +3865,16 @@ class BuffManager:
                     eff = other
                     break
 
+        # 최대 체력 버프에 딸린 현재 체력 증가는 **이번 발동으로 값이 오른 만큼만**이다 — 아래 후처리가 뺀다.
+        prev_hp_val = 0.0
+        if existing and t < existing.expires_at and eff.get("stat") in _HP_WITH_CURRENT_STATS:
+            prev_hp_val = self._get_value(eff, existing, caster) or 0.0
+
         if existing:
             # 재발동은 `_active`의 구성을 안 바꾸고 값만 바꾼다(중첩·만료·발수·대상 복원·참조 중첩)
             self._bump_value_version()
+            if lazy and max_stack == 1 and duration_bullets == -1:
+                self._reselect_lazy_targets(existing, t)
             if max_stack == 1:
                 existing.activated_at = t
                 existing.expires_at = expires
@@ -3883,6 +3934,10 @@ class BuffManager:
                     self._buff_event_handler("activate", name, caster, tgt, t, existing.expires_at, _val, _stat)
         else:
             self._invalidate_buffs_cache()
+            if targets and max_stack == 1 and not use_per_target and not _is_enemy(caster):
+                # 대상이 달라진 재발동 — 겹치는 대상은 새 인스턴스가 갱신한 것이므로 옛 몫에서 뺀다
+                # (소다 : 트윙클링 바니 `럭키 골든 칩 2` — 「자신 + 1위」라 1위가 바뀌면 자신이 두 번 받았다)
+                self._strip_recipients(eff, caster, targets)
             self._active.append(ActiveBuff(
                 effect=eff,
                 caster=caster,
@@ -4004,19 +4059,36 @@ class BuffManager:
                                 )
                             self.sync_hp(tgt)
 
+        # hp_copy 발동 후처리: 원문에 「만」이 없으므로 현재 체력도 복제분만큼 함께 오른다
+        # (max_hp_pct·hp_caster_based_pct와 같은 규약, PARSING §6) — 유지 중 갱신은 0, 중첩이 오르면 오른 만큼
+        if stat == "hp_copy" and "hp" in self.state:
+            ab_ref = next((ab for ab in self._active if ab.effect is eff and ab.caster == caster), None)
+            src = self._copy_source(ab_ref) if ab_ref is not None else None
+            if ab_ref is not None and targets and src is not None:
+                gain = max((self._get_value(eff, ab_ref, caster) or 0.0) - prev_hp_val, 0.0)
+                src_base_hp = self.state.get("base_stats", {}).get(src, {}).get("hp", 0.0)
+                if gain > 0 and src_base_hp > 0:
+                    for tgt in targets:
+                        if tgt in self.state["hp"]:
+                            self.state["hp"][tgt] = min(
+                                self.state["hp"][tgt] + src_base_hp * gain / 100.0,
+                                self.effective_max_hp(tgt),
+                            )
+                            self.sync_hp(tgt)
+
         # hp_caster_based_pct / hp_only_caster_based_pct 발동 후처리
         if stat in ("hp_caster_based_pct", "hp_only_caster_based_pct") and "hp" in self.state:
             ab_ref = next((ab for ab in self._active if ab.effect is eff and ab.caster == caster), None)
             if ab_ref is not None and targets:
                 if stat == "hp_caster_based_pct":
                     caster_base_hp = self.state.get("base_stats", {}).get(caster, {}).get("hp", 0.0)
-                    full_val = self._get_value(eff, ab_ref, caster)
-                    unit_val = (full_val / ab_ref.stack) if (full_val is not None and ab_ref.stack > 0) else None
-                    if unit_val is not None and caster_base_hp > 0:
+                    # 유지 중 갱신은 0, 중첩이 오르면 오른 만큼 (max_hp_pct와 같은 규칙)
+                    gain = max((self._get_value(eff, ab_ref, caster) or 0.0) - prev_hp_val, 0.0)
+                    if gain > 0 and caster_base_hp > 0:
                         for tgt in targets:
                             if tgt in self.state["hp"]:
                                 self.state["hp"][tgt] = min(
-                                    self.state["hp"][tgt] + caster_base_hp * unit_val / 100.0,
+                                    self.state["hp"][tgt] + caster_base_hp * gain / 100.0,
                                     self.effective_max_hp(tgt),
                                 )
                                 self.sync_hp(tgt)
@@ -4030,15 +4102,16 @@ class BuffManager:
             ab_ref = next((ab for ab in self._active if ab.effect is eff and ab.caster == caster), None)
             if ab_ref is not None and targets:
                 if stat == "max_hp_pct":
-                    # 현재 체력 동반 증가: 이번 스택 1회분 단위값만큼 hp 가산
-                    base_hp = self.state.get("base_stats", {}).get(caster, {}).get("hp", 0.0)
-                    full_val = self._get_value(eff, ab_ref, caster)  # 현재 스택 기준 전체값
-                    unit_val = (full_val / ab_ref.stack) if (full_val is not None and ab_ref.stack > 0) else None
-                    if unit_val is not None and base_hp > 0:
+                    # 현재 체력은 **최대 체력이 실제로 오른 만큼만** 따라 오른다 — 유지 중 갱신은 0이고
+                    # 중첩이 오르면 오른 만큼이다. 근거: 공식 공지 「캐릭터 스킬 조정 안내」(2023-01-09) 1항
+                    # — 링크·해석 범위는 docs/DATA_VERIFY.md §최대 체력 ▲와 현재 체력. 기준은 `effective_max_hp()`와 같은 **받는 쪽** 기본 체력이다.
+                    gain = max((self._get_value(eff, ab_ref, caster) or 0.0) - prev_hp_val, 0.0)
+                    if gain > 0:
                         for tgt in targets:
                             if tgt in self.state["hp"]:
+                                tgt_base = self.state.get("base_stats", {}).get(tgt, {}).get("hp", 0.0)
                                 self.state["hp"][tgt] = min(
-                                    self.state["hp"][tgt] + base_hp * unit_val / 100.0,
+                                    self.state["hp"][tgt] + tgt_base * gain / 100.0,
                                     self.effective_max_hp(tgt),
                                 )
                                 self.sync_hp(tgt)
@@ -4057,6 +4130,16 @@ class BuffManager:
         - every:Ns 효과 발동 체크
         """
         self._cur_t = t
+
+        # ── 시전 뒤 늦게 적중하는 효과(`cast_delay`) ──────────────────────
+        # 이사벨 `소닉 체이서` — 누르고 2.4초 뒤에 맞으므로 조건·버프·지속시간을 전부 적중 시각에 본다.
+        if self._cast_pending:
+            due = [p for p in self._cast_pending if t >= p[0] - 1e-9]
+            if due:
+                self._cast_pending = [p for p in self._cast_pending if t < p[0] - 1e-9]
+                for _, eff, caster in due:
+                    if self._condition_ok(eff["trigger"].get("condition", []), caster, t, eff):
+                        self._activate(eff, caster, t)
 
         # ── `same_target:[이름]` DoT 중첩 램프 ────────────────────────────
         #
@@ -4154,7 +4237,8 @@ class BuffManager:
         for ab in expired_buffs:
             name = ab.effect.get("name", "")
             if name:
-                self.notify(f"event:state_end:{name}", t, ab.caster)
+                if not ab.superseded:
+                    self.notify(f"event:state_end:{name}", t, ab.caster)
                 if self._buff_event_handler:
                     # 한 번도 조회되지 않고 만료된 지연 resolve 버프는 여기서 확정한다 —
                     # _resolve_lazy()가 밀려 있던 activate를 먼저 남기므로 expire만 뜨지 않는다
@@ -4163,7 +4247,7 @@ class BuffManager:
                         self._buff_event_handler("expire", name, ab.caster, tgt, t, t)
             # hp_caster_based_pct / hp_only_caster_based_pct 만료 시 현재 체력 캡
             if ab.effect.get("stat") in ("hp_caster_based_pct", "hp_only_caster_based_pct",
-                                         "max_hp_from_max_hp_pct") and "hp" in self.state:
+                                         "max_hp_from_max_hp_pct", "hp_copy") and "hp" in self.state:
                 for tgt in (ab.target_chars or []):
                     if tgt in self.state["hp"]:
                         new_max = self.effective_max_hp(tgt)
@@ -4571,6 +4655,8 @@ class BuffManager:
         """
         # target도 키에 넣는다 — 딜 경로는 늘 적 센티널이지만, 같은 프레임에 다른 대상(아군·쫄몹)으로
         # 부른 결과를 돌려주면 대상에게 붙은 받는 대미지 계열이 섞인다
+        if self._reselecting:
+            self._resolve_reselecting()
         cache_key = (caster, target, t, self._cache_version, self._value_version, exclude_names)
         cached = self._buffs_cache.get(cache_key)
         if cached is not None:
@@ -4840,6 +4926,30 @@ class BuffManager:
                     if mag_val is not None:
                         mag_mult += mag_val / 100.0
             buffs["atk_flat"] = buffs.get("atk_flat", 0.0) + caster_atk * (val / 100.0) * mag_mult
+
+        # atk_copy: `copy_from` 원본의 **버프 제외 기본** 공격력 × (val/100) → 수령자 atk_flat에 합산.
+        # atk_caster_based_pct와 같은 층이고 읽는 원본만 다르다(저쪽은 시전자). 원본 선택은 copy_from
+        # 키가 정한다(allies_top_atk:N = 최종 공격력 정렬). 기본값을 읽으므로 원본이 자신이어도 복리가 없다.
+        for ab in self._by_stat("atk_copy"):
+            if t >= ab.expires_at:
+                continue
+            target_chars = (
+                self._resolve_target(ab.effect.get("target", "self"), ab.caster)
+                if ab.target_chars is None
+                else ab.target_chars
+            )
+            if caster not in target_chars:
+                continue
+            if ab.has_runtime_conditions:
+                conditions = ab.effect["trigger"].get("condition", [])
+                if not self._runtime_condition_ok(conditions, ab.caster, caster, caster, t):
+                    continue
+            val = self._get_value(ab.effect, ab, ab.caster)
+            src = self._copy_source(ab)
+            if val is None or src is None:
+                continue
+            src_atk = self.state.get("base_stats", {}).get(src, {}).get("atk", 0.0)
+            buffs["atk_flat"] = buffs.get("atk_flat", 0.0) + src_atk * (val / 100.0)
 
         # charge_time_fixed가 있으면 차지속도 관련 버프/디버프 모두 0
         # (합계를 0으로 만들 때는 그룹별 목록도 함께 비운다 — 반올림은 목록으로 하므로
@@ -5154,6 +5264,48 @@ class BuffManager:
 
     # ── 타겟 resolve ──────────────────────────────────────────────────────
 
+    def _reselect_lazy_targets(self, ab: ActiveBuff, t: float) -> None:
+        """재발동한 순위 대상 버프의 대상을 **그 순간 기준으로 다시 고르게** 한다 (DILDORO 2026-11-06).
+
+        나가 `우정의 서포트`(공격 5회마다 · 최종 공격력 상위 2기 · 5초)처럼 지속시간이 끝나기 전에 다시
+        걸리는 효과는, 갱신만 하면 첫 풀버스트 전에 고른 대상이 전투 내내 받는다. 대상을 비워 두면 다음
+        조회가 새로 고른다(`_resolve_lazy`). 이번에 안 뽑힌 이전 대상은 **남은 시간까지** 그대로 받는다 —
+        이전 몫을 `superseded` 인스턴스로 떼어 두고, 새 대상이 정해질 때 겹치는 니케를 거기서 뺀다.
+        """
+        if ab.target_chars is None:
+            return
+        if t < ab.expires_at:
+            tail = dataclasses.replace(ab, target_chars=list(ab.target_chars), superseded=True,
+                                       log_pending=False, uid=next(_AB_SEQ))
+            self._active.insert(self._active.index(ab), tail)
+        ab.target_chars = None
+        self._invalidate_buffs_cache()
+        self._reselecting.append(ab)
+
+    def _strip_recipients(self, eff: dict, caster: str, names: list[str],
+                          keep: "ActiveBuff | None" = None) -> None:
+        """같은 효과의 다른 인스턴스에서 `names`를 뺀다 — 한 니케가 같은 버프를 두 번 받지 않게 한다."""
+        gone = []
+        for other in self._active:
+            if other is keep or other.effect is not eff or other.caster != caster or not other.target_chars:
+                continue
+            left = [n for n in other.target_chars if n not in names]
+            if len(left) != len(other.target_chars):
+                other.target_chars = left
+                if not left:
+                    gone.append(other.uid)
+        if gone:
+            self._active = [ab for ab in self._active if ab.uid not in gone]
+        self._invalidate_buffs_cache()
+
+    def _resolve_reselecting(self) -> None:
+        """다시 고르기로 한 대상을 확정한다 — 집계(`get_buffs`)가 옛 몫을 세기 **전에** 겹침을 걷어낸다."""
+        pending, self._reselecting = self._reselecting, []
+        for ab in pending:
+            if ab.target_chars is None:
+                self._resolve_lazy(ab)
+            self._strip_recipients(ab.effect, ab.caster, ab.target_chars or [], keep=ab)
+
     def _resolve_lazy(self, ab: ActiveBuff) -> list[str]:
         """지연 resolve 버프(`_LAZY_RESOLVE_PREFIXES`)의 대상을 1회 결정하고 캐싱한다.
 
@@ -5262,6 +5414,9 @@ class BuffManager:
         # 지금 부서져 있는가가 곧 부여 시점 판정이라 지연 resolve 대상이 아니다.
         # 엄폐물은 보스 공격 패턴에만 부서지므로 기본 경로에서는 늘 0기 = 무발동이다.
         # 비스킷 `산책 훈련` (`cover_revive`의 대상)
+        # "엄폐물이 파괴된 아군 전체" — 같은 필터에 인원 제한만 없다 (도로시 : 갓데스 `승전 3`)
+        if target == "allies_broken_cover":
+            return [x for x in self._alive() if not self.cover_alive(x)]
         if target.startswith("allies_broken_cover_random:"):
             n = int(target.split(":")[1])
             pool = [x for x in self._alive() if not self.cover_alive(x)]
@@ -5301,6 +5456,11 @@ class BuffManager:
         if target.startswith("allies_top_atk_excl:"):
             n = int(target.split(":")[1])
             return self._top_by("atk", n, exclude=caster)
+        # "최대 체력이 가장 높은 아군 N기" — 정렬은 버프 제외 기본 최대 체력(_top_by 비-atk 분기),
+        # 동률이면 스쿼드 입력 순서. 지금은 `copy_from`(hp_copy 원본)으로만 쓰인다
+        if target.startswith("allies_top_hp:"):
+            n = int(target.split(":")[1])
+            return self._top_by("hp", n)
         if target.startswith("allies_lowest_hp:"):
             n = int(target.split(":")[1])
             return self._lowest_hp(n)
@@ -5473,13 +5633,40 @@ class BuffManager:
                 if _NIKKE[n].get("element_code") == code
                 and _NIKKE[n].get("weapon_type") == wtype]
 
+    def _copy_source(self, ab: "ActiveBuff | None") -> str | None:
+        """복제 stat(`atk_copy`·`hp_copy`)이 **읽는** 캐릭터 — `copy_from`(5절 target 키)의 첫 번째.
+
+        버프를 받는 쪽(`target`)과 별개 축이다. 전투불능은 `_resolve_target`이 거르므로 산 아군에서 고른다.
+        `allies_top_atk:N`은 `_effective_atk` 정렬인데, 그 정렬에는 복제분을 넣지 않는다 — 넣으면
+        원본 선택이 다시 복제를 부르는 순환이 된다. 원본이 없으면(키 누락·전원 전투불능) None.
+        """
+        if ab is None:
+            return None
+        spec = ab.effect.get("copy_from")
+        if not spec:
+            return None
+        found = self._resolve_target(spec, ab.caster)
+        return found[0] if found else None
+
+    def _holds_now(self, ab: "ActiveBuff", recipient: str) -> bool:
+        """등록된 버프가 **지금 켜져 있는가** — 조건부 영구 버프의 런타임 조건을 `get_buffs()`와 같은 기준으로 본다.
+
+        `_active`를 직접 도는 스탯 조회(`_effective_atk`·`_effective_def`·`effective_max_hp`)가 이걸 안 보면
+        꺼진 버프까지 세어, 「최종 공격력이 가장 높은 아군」이 실제 1위가 아닌 니케를 고른다 — 그레이브
+        `과열 II`(미래 예지 중에만) · 도로시 : 세렌디피티 `광익 2`(풀버스트 중에만). (DILDORO 2026-11-08)
+        """
+        if not ab.has_runtime_conditions:
+            return True
+        return self._runtime_condition_ok(
+            ab.effect["trigger"].get("condition", []), ab.caster, recipient, recipient, self._cur_t)
+
     def _effective_atk(self, name: str) -> float:
         """활성 버프(atk_pct, atk_flat)를 반영한 최종 공격력. 타겟 정렬용."""
         base = self.state.get("base_stats", {}).get(name, {}).get("atk", 0.0)
         atk_pct = 0.0
         atk_flat = 0.0
         for ab in self._active:
-            if name not in (ab.target_chars or []):
+            if name not in (ab.target_chars or []) or not self._holds_now(ab, name):
                 continue
             stat = ab.effect.get("stat", "")
             if stat == "atk_pct":
@@ -5572,7 +5759,7 @@ class BuffManager:
         def_pct = 0.0
         def_flat = 0.0
         for ab in self._active:
-            if name not in (ab.target_chars or []):
+            if name not in (ab.target_chars or []) or not self._holds_now(ab, name):
                 continue
             stat = ab.effect.get("stat", "")
             if stat == "def_pct":
@@ -5696,9 +5883,11 @@ class BuffManager:
         self._next_fire.clear()
         self._dot_timers.clear()
         self._ramp_pending.clear()
+        self._cast_pending.clear()
         self._instant_timers.clear()
         self._accum_last.clear()
         self._lazy_target_cache.clear()
+        self._reselecting.clear()
         self._event_counts.clear()
         self.partial_skips = 0
         self._down_lost.clear()

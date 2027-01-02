@@ -10,6 +10,6 @@ Copyright (C) 2026 小云雀来海。
 
 游戏头像、立绘、图标、名称、商标以及字体等资源的权利和适用条款独立于项目原创代码许可；不因本项目采用GPL而自动获得再分发授权。
 
-编队伤害模拟采用 Jgaram/nikke-calc 固定提交 0b36225a8d647e70c2191b176e46c555d1810302 的 MIT 核心，Copyright (c) 2026 Jgaram。完整原始源码与许可保留在 tools/damage-simulator/vendor；前端、进程与档案适配位于该目录之外。独立 Python 3.12.10 运行时条款见 tools/damage-simulator/python/LICENSE.txt，来源见 tools/damage-simulator/UPSTREAM.md。DILDORO仅作为交互参考，未把其未公开实现视为MIT授权组件。
+编队伤害模拟采用 Jgaram/nikke-calc 固定提交 bb6631eb2bd67bfe6ddf11b62770ab418a2f884a 的 MIT 核心，Copyright (c) 2026 Jgaram。完整原始源码与许可保留在 tools/damage-simulator/vendor；前端、进程与档案适配位于该目录之外。独立 Python 3.12.10 运行时条款见 tools/damage-simulator/python/LICENSE.txt，来源见 tools/damage-simulator/UPSTREAM.md。DILDORO仅作为交互参考，未把其未公开实现视为MIT授权组件。
 
 主线剧情目录及正文来源于 BlaBlaLink 公开剧情资源，内容版权归原权利人，用户按需下载至本机。原创阅读与下载模块沿用项目GPL-3.0-only许可。简体展示依赖OpenCC JS 1.4.2，其代码采用MIT，内含opencc-data字典采用Apache-2.0；许可全文与第三方说明随构建保存到public/about并在“更多 → 关于”展示。

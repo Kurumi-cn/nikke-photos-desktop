@@ -1,7 +1,7 @@
 // 词条统计页：页面以统计表为主体；角色的增删收在「编辑表格角色」大弹窗里
-//（弹窗照搬「我的妮姬」的筛选与分组网格，点选即时生效）
+// 弹窗使用独立的选择草稿，确认后更新表格。
 // 支持按属性排列、拖拽调整行序、表格左上角署名、放大预览与导出高清 PNG
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { toBlob } from 'html-to-image'
 import CardPreviewDialog from '../components/CardPreviewDialog.jsx'
@@ -22,6 +22,7 @@ import {
   cellToneOf,
   elementColorOf,
   elementRankOf,
+  hasTrainingRecord,
   isFullyRecorded,
 } from '../lib/statsModel.js'
 import { t } from '../lib/i18n.js'
@@ -109,7 +110,7 @@ function StatsSheet({ rows, sheetRef, drag, credit = '', sort, onSort, hidden, o
                 <GrowthCells character={character} record={record} hidden={hidden} onInspect={onInspect} />
                 {STATS_COLUMNS.map((column) => {
                   const cell = stats.byFunction[column.key]
-                  if (!cell) return <td key={column.key} className="st-cell" />
+                  if (!cell) return <td key={column.key} className="st-cell">{Array.isArray(record.equipments) && record.equipments.some(slot => Array.isArray(slot) && slot.some(line => line?.functionType === column.key)) ? '—' : ''}</td>
                   return (
                     <td key={column.key} className={`st-cell ${cellToneOf(cell.level)}`}>
                       {`${cell.value.toFixed(2)}%`}
@@ -145,6 +146,19 @@ export default function StatsPage() {
   const [overIndex, setOverIndex] = useState(-1)
   const sheetRef = useRef(null)
   const dragIndexRef = useRef(-1)
+  const scrollTop = useRef(0)
+
+  // 补录时保留统计页，进入录入页从顶部开始，返回恢复之前阅读的位置。
+  useLayoutEffect(() => {
+    if (location.pathname !== '/stats') {
+      window.scrollTo(0, 0)
+      return
+    }
+    window.scrollTo({ top: scrollTop.current, behavior: 'instant' })
+    const remember = () => { scrollTop.current = window.scrollY }
+    window.addEventListener('scroll', remember)
+    return () => window.removeEventListener('scroll', remember)
+  }, [location.pathname])
 
   useEffect(() => {
     saveStatsSelection(selectedCodes)
@@ -177,7 +191,7 @@ export default function StatsPage() {
   const [sort, setSort] = useState({ key: '', asc: false })
   const rows = useMemo(() => {
     const entries = all
-      ? CHARACTERS.filter(c => records[c.nameCode]).map(character => ({ character, record: records[character.nameCode] }))
+      ? CHARACTERS.filter(c => hasTrainingRecord(records[c.nameCode])).map(character => ({ character, record: records[character.nameCode] }))
       : selectedEntries.filter(({ record }) => isFullyRecorded(record))
     const visible = entries.filter(({ record }) => {
       if (filter === 'stars') return record.limitBreak?.grade >= 3
@@ -263,17 +277,21 @@ export default function StatsPage() {
   }
 
   const handleExport = async () => {
-    const node = sheetRef.current
+    // 屏幕滚动区有自适应缩放，按原始比例离屏测量，避免边框和行高取整影响 PNG。
+    const node = sheetRef.current?.cloneNode(true)
     if (!node || rows.length === 0) return
     setExporting(true)
     setMessage('')
     try {
+      node.inert = true
+      Object.assign(node.style, { position: 'fixed', right: '100%', top: '0' })
+      document.body.append(node)
       if (document.fonts?.ready) await document.fonts.ready
       await Promise.all(Array.from(node.querySelectorAll('img'), img => img.decode()))
       const blob = await toBlob(node, {
         pixelRatio: Math.min(3, 15000 / node.scrollHeight, Math.sqrt(32000000 / (node.scrollHeight * node.scrollWidth))),
         backgroundColor: '#ffffff',
-        style: { margin: '0' },
+        style: { margin: '0', position: 'static' },
       })
       if (!blob) throw new Error(t('导出失败：未生成图片数据'))
       const url = URL.createObjectURL(blob)
@@ -285,6 +303,7 @@ export default function StatsPage() {
     } catch (error) {
       setMessage(String(error?.message || error))
     } finally {
+      node.remove()
       setExporting(false)
     }
   }
@@ -306,7 +325,7 @@ export default function StatsPage() {
           <h1>养成与词条统计</h1>
           <div className="desc">{t('点击头像或装备查看详情，点击表头排序，拖动行调整自选顺序')}</div>
         </div>
-        <button type="button" className="btn stats-edit-btn" onClick={() => { setAll(false); setEditOpen(true) }}>
+        <button type="button" className="btn stats-edit-btn" onClick={() => setEditOpen(true)}>
           {t('编辑表格角色')}
         </button>
         <div className="head-actions">
@@ -344,7 +363,7 @@ export default function StatsPage() {
             <div>已选角色<strong>{selectedEntries.length}</strong></div>
             <div>本次统计<strong>{rows.length}</strong></div>
             <div>已选待补齐<strong>{suspended.length}</strong></div>
-            <div>本次总阶数<strong>{rows.reduce((total, row) => total + row.stats.tierScore, 0)}</strong></div>
+            <div>本次总阶数<strong>{rows.length && !rows.some(row => row.stats.tierScore) ? '—' : rows.reduce((total, row) => total + row.stats.tierScore, 0)}</strong></div>
           </div>
           {!all && selectedCodes.length > 0 ? (
             <button type="button" className="btn btn-sm" onClick={() => setSelectedCodes([])}>{t('清空')}</button>
@@ -357,7 +376,7 @@ export default function StatsPage() {
             <ul>{suspended.map((character) => (
               <li key={character.nameCode}>
                 <span>{displayName(character)}</span>
-                <Link to={`/data?code=${character.nameCode}`}>{t('补齐装备')}</Link>
+                <Link state={{ from: 'stats' }} to={`/data?code=${character.nameCode}`}>{t('补齐装备')}</Link>
                 <button type="button" className="btn btn-sm" onClick={() => toggleCharacter(character.nameCode)}>{t('移出名单')}</button>
               </li>
             ))}</ul>
@@ -398,10 +417,12 @@ export default function StatsPage() {
           suspendedCharacters={suspended}
           selectedCodes={selectedCodes}
           credit={credit}
-          onToggle={toggleCharacter}
-          onAdd={(codes) => setSelectedCodes(prev => [...prev, ...codes])}
-          onClear={() => setSelectedCodes([])}
-          onCreditChange={setCredit}
+          onApply={(codes, nextCredit) => {
+            setSelectedCodes(codes)
+            setCredit(nextCredit)
+            setAll(false)
+            setEditOpen(false)
+          }}
           onClose={() => setEditOpen(false)}
         />
       ) : null}

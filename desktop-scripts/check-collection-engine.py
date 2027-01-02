@@ -229,6 +229,10 @@ try:
         except RuntimeError:pass
         else:raise AssertionError('Shared icons or truncated name mistaken for Snow White: '+observed)
     assert engine.choose_candidate([{**snow,'name':'白雪公主'}],selected[0])[0]['name']=='白雪公主'
+    variants=engine.load_collection_roster(project,['5161','5102','5012'],datetime(2026,12,31,tzinfo=timezone.utc))
+    cards=[{'name':c['nameCn'],'element':c['element'],'burst':c['use_burst_skill']} for c in variants]
+    for target in variants:
+        assert engine.choose_candidate(cards,target)[0]['name']==target['nameCn']
     assert engine.choose_candidate([{'element':'Electronic','burst':'Step3'}],selected[1])[0]['element']=='Electronic'
     class CardNamePages(FakePages):
         texts=staticmethod(engine.Pages.texts)

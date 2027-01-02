@@ -14,7 +14,7 @@ function store() {
   return { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value), removeItem: key => entries.delete(key) }
 }
 
-test('全局重置清除五池收支、持有、积分与当日资格，保留合法配置和非招募记录', () => {
+test('全局重置清除全部卡池收支、持有、积分与当日资格，保留合法配置和非招募记录', () => {
   const storage = store()
   storage.setItem('nikke-photos/sound', 'on')
   storage.setItem('nikke-photos/recruitment/unrelated', 'untouched')
@@ -30,9 +30,11 @@ test('全局重置清除五池收支、持有、积分与当日资格，保留�
   storage.setItem(ORDINARY_KEY, JSON.stringify(ordinary))
   assert.equal(readCollabSimulation(storage).tickets, 2)
   assert.equal(bonusPoints(readOrdinaryRecord(storage)), 1)
+  commitSpecialRecruit(storage, specialRecruitBanners.dorothy, 'ten', day, { random: () => 0 })
+  assert.equal(readCollabSimulation(storage).tickets, 12)
 
   resetAllRecruitment(storage)
-  for (const banner of [marian, sky, scarlet]) assert.deepEqual(readSpecialSimulation(storage, banner), { record: emptyRecord(), tickets: 0 })
+  for (const banner of Object.values(specialRecruitBanners)) assert.deepEqual(readSpecialSimulation(storage, banner), { record: emptyRecord(), tickets: 0 })
   assert.deepEqual(readCollabSimulation(storage), { record: { ...emptyRecord(), selectedId, ssrDraws: {} }, tickets: 0 })
   assert.deepEqual(readOrdinaryRecord(storage), { ...emptyOrdinaryRecord(), wishlist })
   assert.equal(ordinaryRecruit(readOrdinaryRecord(storage), 'discount', day).record.gemsSpent, 150)
@@ -41,7 +43,7 @@ test('全局重置清除五池收支、持有、积分与当日资格，保留�
   assert.equal(storage.getItem('nikke-photos/recruitment/unrelated'), 'untouched')
 })
 
-test('五池重置中断后，从常驻或特殊池进入均完成同一轮重置，不会用半清空的余额结算', () => {
+test('全局重置中断后，从常驻或特殊池进入均完成同一轮重置，不会用半清空的余额结算', () => {
   for (const read of [readOrdinaryRecord, storage => readSpecialSimulation(storage, sky)]) {
     const storage = store()
     storage.setItem(marian.key, JSON.stringify({ ...emptyRecord(), carriedGold: 50 }))

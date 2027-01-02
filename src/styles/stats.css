@@ -38,7 +38,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--ui-label);
   color: var(--text-2);
 }
 
@@ -46,7 +46,7 @@
   color: var(--text);
 }
 
-.stats-paused { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
+.stats-paused { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; color: var(--text-2); font-size: var(--ui-label); overflow-wrap: anywhere; }
 .stats-paused p { margin: 0 0 8px; }
 .stats-paused ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .stats-paused li { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -174,7 +174,7 @@
 .data-empty {
   margin: 8px 4px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--ui-label);
   line-height: 1.6;
 }
 
@@ -243,7 +243,7 @@
   border: 1px solid var(--primary-border);
   background: var(--primary-soft);
   color: var(--primary-strong);
-  font-size: 13.5px;
+  font-size: var(--ui-label);
   font-weight: 600;
 }
 
@@ -253,20 +253,37 @@
 
 /* ---------- 「编辑表格角色」弹窗 ---------- */
 
-/* 骨架与「角色一览」弹窗（profiles.css 的 .dlg-tall / .fr-*）同规格，
-   但自持一份：直接打开统计页时 profiles.css 不会加载，不能借用那些类 */
-.et-dialog {
+.dlg.et-dialog {
+  --et-pad: clamp(14px, 1.4vw, 24px);
   display: flex;
   flex-direction: column;
-  width: min(920px, calc(100vw - 32px));
-  max-height: min(82vh, 780px);
+  width: min(clamp(1180px, 74vw, 1520px), 100vw - 32px);
+  max-height: min(90dvh, 100dvh - 32px);
+  font-size: var(--ui-name);
+}
+
+.et-dialog :is(.dlg-head, .dlg-foot) {
+  flex: none;
+  padding: 14px var(--et-pad);
+}
+
+.et-dialog .dlg-head h2 { font-size: calc(var(--ui-name) + 6px); }
+.et-dialog .dlg-x { width: 36px; height: 36px; font-size: 24px; }
+.et-dialog :is(.dlg-label, .stats-paused, .empty .t, .mn-group-head, .et-tile .name) {
+  font-size: inherit;
+}
+
+.et-dialog :is(.fgroup-btn, .switch, .mn-element, .btn, .search input, .dlg-input) {
+  height: 40px;
+  font-size: inherit;
 }
 
 .et-credit {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 12px var(--et-pad);
   border-bottom: 1px solid var(--border);
 }
 
@@ -275,22 +292,39 @@
 }
 
 .et-credit-input {
-  flex: none;
-  width: 260px;
+  flex: 0 1 320px;
+  min-width: 0;
 }
 
 .et-credit-hint {
-  color: var(--text-3);
-  font-size: 11px;
+  color: var(--text-2);
 }
 
 .et-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 14px;
+  padding: 12px var(--et-pad);
   border-bottom: 1px solid var(--border);
+}
+
+.et-toolbar .search { flex: 1 1 360px; }
+.et-toolbar .search svg { width: 16px; height: 16px; }
+.et-toolbar .fopt { min-height: 38px; }
+.et-toolbar .mn-element img, .et-toolbar .fopt img { width: 21px; height: 21px; }
+.et-toolbar .mn-element b, .et-dialog .mn-group-head b { font-size: var(--ui-body); }
+
+/* 筛选分组换行后，菜单仍贴着触发按钮，并限制在工具栏左右边界内。 */
+.et-toolbar .fgroup.open { position: static; anchor-name: --et-filter; }
+.et-toolbar .fpop {
+  position-anchor: --et-filter;
+  width: 190px;
+  left: clamp(0px, anchor(left), 100% - 190px);
+  top: calc(anchor(bottom) + 6px);
+  max-height: 36dvh;
+  overflow-y: auto;
 }
 
 .et-toolbar .spacer {
@@ -307,14 +341,13 @@
 .et-body {
   flex: 1 1 auto;
   overflow: auto;
-  padding: 14px;
+  padding: 18px var(--et-pad);
 }
 
-/* 选择网格：固定 76px 小头像（比「我的妮姬」默认档更小），一行能看更多人 */
 .et-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-  gap: 14px 10px;
+  grid-template-columns: repeat(auto-fill, minmax(6.5em, 1fr));
+  gap: 16px 12px;
 }
 
 /* 网格项是 button（点击选中），把浏览器默认样式抹掉，外观沿用 .tile */
@@ -332,22 +365,24 @@
   border-color: var(--primary);
 }
 
+.et-tile .name { min-height: 2.7em; }
+
 /* 行序徽标：右上角数字 = 表格里的行号（与时间顺序一致） */
 .et-order {
   position: absolute;
   top: 5px;
   right: 5px;
-  min-width: 18px;
-  height: 18px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 5px;
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--primary);
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--ui-label);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 18px;
+  line-height: 24px;
   text-align: center;
 }
 
@@ -355,10 +390,32 @@
   align-items: center;
 }
 
+.et-foot .btn { min-width: 108px; }
+
 .et-foot-note {
   margin-right: auto;
-  color: var(--text-3);
-  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* 高缩放或小窗口时，筛选栏与名单共用滚动区，避免名单被挤出弹窗。 */
+@media (max-width: 960px), (max-height: 680px) {
+  .dlg.et-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    scroll-padding-block: 60px;
+  }
+  .et-dialog > * { flex: none; }
+  .et-dialog .et-body { overflow: visible; }
+  .et-dialog :is(.dlg-head, .dlg-foot) {
+    position: sticky;
+    z-index: 45;
+    padding-block: 8px;
+    background: var(--bg-2);
+  }
+  .et-dialog .dlg-head { top: 0; }
+  .et-dialog .dlg-foot { bottom: 0; }
+  .et-toolbar .spacer { display: none; }
 }
 
 /* ---------- 窄屏：手机（≤768px）---------- */
@@ -367,21 +424,6 @@
   /* 计数行（已选 N 名 · 清空）放不下时换行 */
   .stats-head {
     flex-wrap: wrap;
-  }
-
-  /* 编辑表格角色弹窗：贴边 + dvh */
-  .et-dialog {
-    width: calc(100vw - 16px);
-    max-height: calc(100dvh - 32px);
-  }
-
-  /* 署名输入行：说明文字放不下时换行 */
-  .et-credit {
-    flex-wrap: wrap;
-  }
-
-  .et-credit .dlg-label {
-    flex: 0 0 auto;
   }
 }
 
@@ -409,7 +451,7 @@
 .plus-sheet .np-round-skill{display:inline-block;vertical-align:middle;position:relative;margin:0 2px;width:25px;height:25px;border-radius:50%;box-shadow:inset 0 0 0 1px #0002}
 .plus-sheet .np-round-skill img{position:absolute;left:3px;top:2px;width:18px;height:18px;object-fit:contain;filter:brightness(0) invert(1)}
 .plus-sheet .np-round-skill b{position:absolute;right:-1px;bottom:-1px;background:#17191e;border-radius:7px;border:1px solid #fff9;min-width:13px;padding:0 1px;box-sizing:border-box;font:700 10px/11px Bahnschrift,Arial,sans-serif;letter-spacing:-.4px}
-.stats-filters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; color:var(--text-2); font-size:13px }
+.stats-filters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; color:var(--text-2); font-size:var(--ui-label) }
 .stats-filters .inp { width:auto; height:36px }
 .plus-sheet .st-name img { width:27px; height:27px; margin-right:8px; vertical-align:middle; object-fit:cover }
 .plus-sheet th button { background:none; padding:0; border:0; color:inherit; font:inherit; cursor:pointer; width:100% }

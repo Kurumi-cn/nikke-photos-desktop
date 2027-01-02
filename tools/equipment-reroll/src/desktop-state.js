@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Desktop integration only. This module never changes solver inputs or probabilities.
 import { STAT_NAMES } from './calculator/engine.js'
-import { normalizeCalculationRule } from './calculator/calculationRules.js'
+import { CALCULATION_RULES } from './calculator/calculationRules.js'
 import { installCharacterImport } from './character-import.js'
 
 import { storageKey } from './calculator-profile.js'
@@ -44,7 +43,7 @@ export async function installDesktopState(api) {
     if (restoring) return
     draft.version = 1
     draft.mode = currentMode
-    draft.rule = api.calculationRuleSelect.value
+    draft.rule = CALCULATION_RULES.GLOBAL_CURRENT
     draft.submode = api.calculationModeSelect.value
     if (currentMode === 'manual-four-equipment') draft.fourMode = api.calculationModeSelect.value
     draft.single = { initial:api.readRows(api.initialRows), targets:api.readRows(api.targetRows) }
@@ -58,7 +57,11 @@ export async function installDesktopState(api) {
   }
 
   await api.loadRunRecords()
-  api.calculationRuleSelect.value = normalizeCalculationRule(draft.rule)
+  if (draft.rule === CALCULATION_RULES.CN_LEGACY) {
+    document.querySelector('#calc-title').insertAdjacentHTML('afterend',
+      '<p class="draft-rule-note">已沿用旧草稿的输入。本次按新规则重新计算，历史结果仍保留原规则。</p>')
+  }
+  const restoredMode = mode => ['dynamic','equipment'].includes(mode) ? mode : 'global'
   if (draft.single) {
     fill(api, api.initialRows, draft.single.initial, 3)
     fill(api, api.targetRows, draft.single.targets, 5)
@@ -68,7 +71,7 @@ export async function installDesktopState(api) {
   api.refreshCharacterSelect()
   if (currentMode === 'manual-four-equipment') {
     restoreFour()
-    api.setCalculationMode((draft.fourMode || draft.submode) === 'equipment' ? 'equipment' : 'global')
+    api.setCalculationMode(restoredMode(draft.fourMode || draft.submode))
   }
   restoreConditions()
   restoring = false
@@ -81,7 +84,7 @@ export async function installDesktopState(api) {
       currentMode = api.collectionSelect.value
       if (currentMode === 'manual-four-equipment') {
         restoreFour()
-        api.setCalculationMode(draft.fourMode === 'equipment' ? 'equipment' : 'global')
+        api.setCalculationMode(restoredMode(draft.fourMode))
       }
       restoring = false
       capture()
@@ -95,6 +98,6 @@ export async function installDesktopState(api) {
     }
   }, true)
   window.addEventListener('pagehide', capture)
+  document.addEventListener('nikke-reroll:save-draft', capture)
   installCharacterImport(api,capture)
-  parent.postMessage({ type:'nikke-tools:ready' }, location.protocol === 'nikke:' ? 'nikke://app' : location.origin)
 }

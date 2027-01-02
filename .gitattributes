@@ -1,2 +1,4 @@
 * text=auto eol=lf
 tools/damage-simulator/vendor/** -text
+tools/equipment-reroll/vendor/zbx/074d22e/** -text
+tools/equipment-reroll/vendor/workshop/** -text

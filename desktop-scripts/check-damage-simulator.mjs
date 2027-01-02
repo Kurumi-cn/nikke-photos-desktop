@@ -10,7 +10,13 @@ const {createDamageService}=require('../electron/damage-simulator.cjs')
 const codeFor=name=>catalog.characters.find(c=>c.engineName===name).code
 const draft={name:'隔离验证',members:['리타','크라운','라피 : 레드 후드','앨리스','헬름'].map(n=>presetMember(codeFor(n))),battle:{...defaultBattle(),duration:15}}
 const supported=catalog.characters.filter(c=>c.supported).length
-assert.equal(supported,209)
+assert.equal(supported,210)
+assert.equal(catalog.characters.filter(c=>c.supported&&!c.preview).length,209)
+assert.deepEqual(catalog.characters.filter(c=>c.preview).map(c=>c.code),['5191'])
+const preview={...draft,members:[draft.members[0],presetMember('5191'),...draft.members.slice(2)]}
+const low=structuredClone(preview)
+low.members[1].growth.skills[1]=9
+assert.throws(()=>buildDamageRequest(low),/预览.*10/)
 assert.deepEqual(catalog.characters.filter(c=>!c.supported).map(c=>c.name).sort(),['婴宁','画皮'])
 assert.throws(()=>buildDamageRequest({...draft,members:[draft.members[0],draft.members[0]]}),/重复/)
 assert.throws(()=>buildDamageRequest({...draft,members:[{...draft.members[0],code:'cn-exclusive-huapi'}]}),/暂不支持/)
@@ -40,11 +46,19 @@ assert.equal(result.members.length,5)
 assert.equal(result.desktop.analysis.length,5)
 for(const member of result.members)assert.equal(result.desktop.cumulative[member.name].at(-1),member.damage)
 const python=path.join(root,'tools/damage-simulator/python/python.exe'),vendor=path.join(root,'tools/damage-simulator/vendor')
-const native=spawnSync(python,['-I','-B','-c',`import sys;sys.path.insert(0,${JSON.stringify(vendor)});from runner import sim;sim.main(['--batch'])`],{input:JSON.stringify(req)+'\n',encoding:'utf8',maxBuffer:5e6,windowsHide:true})
+const nativeArgs=['-I','-B','-c',`import sys;sys.path.insert(0,${JSON.stringify(vendor)});from runner import sim;sim.main(['--batch'])`]
+const native=spawnSync(python,nativeArgs,{input:JSON.stringify(req)+'\n',encoding:'utf8',maxBuffer:5e6,windowsHide:true})
 assert.equal(native.status,0,native.stderr)
 const reference=JSON.parse(native.stdout)
 assert.equal(result.total_damage,reference.total_damage,'adapter total vs unmodified upstream CLI')
 assert.deepEqual(result.members,reference.members)
+const previewResult=await service.simulate(preview)
+const previewCli=spawnSync(python,nativeArgs,{input:JSON.stringify(buildDamageRequest(preview))+'\n',encoding:'utf8',maxBuffer:5e6,windowsHide:true})
+assert.equal(previewCli.status,0,previewCli.stderr)
+const previewReference=JSON.parse(previewCli.stdout)
+assert.equal(previewResult.total_damage,previewReference.total_damage)
+assert.deepEqual(previewResult.members,previewReference.members)
+assert.ok(previewResult.members.find(m=>m.name==='도로시 : 갓데스')?.damage>0)
 const winter={...draft,members:['5188','5189','5190'].map(presetMember).concat(draft.members[0],draft.members[3]),battle:{...draft.battle,operation:'upstream'}}
 const winterResult=await service.simulate(winter)
 assert.deepEqual(winterResult.desktop.burst.slice(0,3).map(e=>e.caster),['스카이','브래디 : 산타 슈톨렌','키리 : 블라인드 루돌프'])
@@ -64,7 +78,7 @@ await assert.rejects(pending,/取消/)
 assert.equal(service.status().running,false)
 const timed=createDamageService({project:root,timeoutMs:1})
 await assert.rejects(timed.simulate(draft),/超时/)
-const report={passed:true,supported,upstreamHashes:Object.keys(hashes).length,total:result.total_damage,winterTotal:winterResult.total_damage,unmodifiedCliEqual:true,deterministic:true,randomSeed:true,packagedResourceLayout:true,importAtomic:true,cancel:true,timeout:true,singleFlight:true}
+const report={passed:true,supported,previewTotal:previewResult.total_damage,upstreamHashes:Object.keys(hashes).length,total:result.total_damage,winterTotal:winterResult.total_damage,unmodifiedCliEqual:true,deterministic:true,randomSeed:true,packagedResourceLayout:true,importAtomic:true,cancel:true,timeout:true,singleFlight:true}
 fs.mkdirSync(path.join(root,'.cache/damage-simulator/check'),{recursive:true})
 fs.writeFileSync(path.join(root,'.cache/damage-simulator/check/result.json'),JSON.stringify(report,null,2))
 console.log(report)

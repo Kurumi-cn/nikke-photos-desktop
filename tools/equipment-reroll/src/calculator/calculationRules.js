@@ -6,9 +6,9 @@ export const CALCULATION_RULES = Object.freeze({
 });
 
 export function normalizeCalculationRule(value) {
-  return value === CALCULATION_RULES.GLOBAL_CURRENT
-    ? CALCULATION_RULES.GLOBAL_CURRENT
-    : CALCULATION_RULES.CN_LEGACY;
+  return value === CALCULATION_RULES.CN_LEGACY
+    ? CALCULATION_RULES.CN_LEGACY
+    : CALCULATION_RULES.GLOBAL_CURRENT;
 }
 
 export function calculationRuleLabel(value) {

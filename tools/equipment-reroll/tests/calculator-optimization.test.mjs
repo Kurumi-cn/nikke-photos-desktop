@@ -110,9 +110,14 @@ test("partial-cost pruning preserves ties, near ties and the complete beam", () 
 });
 
 test("four equipment allocation matches original baseline under both rules and shares profiles", async () => {
-  for (const [rule, expectedCost, tiers] of [["cn-legacy", 22.7666176467407, [3, 2, 2, 2]], ["global-current", 22.679632000807693, [2, 2, 2, 3]]]) {
+  // The previous "empty" baseline actually modelled existing non-target lines.
+  for (const [rule, expectedCost, tiers, existing] of [
+    ["cn-legacy", 22.7666176467407, [3, 2, 2, 2]],
+    ["global-current", 22.679632000807693, [2, 2, 2, 3], true],
+    ["global-current", 22.56387075582, [2, 2, 3, 2]],
+  ]) {
     const result = await solveGlobal({ calculationRule: rule,
-      activeEquipments: [0, 1, 2, 3].map(index => ({ index, label: `part-${index}`, initialInput: Array.from({ length: 3 }, () => line("空词条", 0)) })),
+      activeEquipments: [0, 1, 2, 3].map(index => ({ index, label: `part-${index}`, initialInput: [existing ? line("防御力增加", 1) : line("空词条", 0), line("空词条", 0), line("空词条", 0)] })),
       config: { conditions: [{ stat: "攻击力增加", minCount: 4, minTotalBasis: 2200 }], requiredLines: 4 },
     });
     assert.ok(Math.abs(result.bestResult.totalExpectedCost - expectedCost) < 1e-7);

@@ -6,6 +6,8 @@ import { t, tData } from '../lib/i18n.js'
 import { isCnCharacter } from '../lib/cnRoster.js'
 import { equipmentAt, equipmentIssue, equipmentMeta, EQUIPMENT_TIERS, supportsCompany } from '../lib/equipmentRules.js'
 import { FIELD_RANGES } from '../lib/fieldRanges.js'
+import { validRoll } from '../lib/statsModel.js'
+import ConfirmDialog from './ConfirmDialog.jsx'
 import EquipmentOcrDialog from './EquipmentOcrDialog.jsx'
 import { parseNumber } from './NumField.jsx'
 
@@ -15,6 +17,7 @@ export default function EquipmentFields({ character, value, displays, onPatch: s
   useCnRosterRevision()
   const equipments = value.equipments || []
   // 图像识别弹窗：记录正在识别的部位（null 表示关闭）
+  const [clearSlot, setClearSlot] = useState(null)
   const [ocrSlot, setOcrSlot] = useState(null)
   const [equipmentNotice, setEquipmentNotice] = useState('')
   useEffect(() => setEquipmentNotice(''), [character?.nameCode])
@@ -99,7 +102,7 @@ export default function EquipmentFields({ character, value, displays, onPatch: s
               <span className="equip-title">
                 {display?.tier && display.icon && <img src={display.icon} alt=""/>}
                 <strong>{tData(slotLabel)}</strong>
-                  {hasAffix&&<small className="gear-score">{lines.reduce((n,line)=>n+Number(line?.level||0),0)} 阶</small>}
+                  {hasAffix&&<small className="gear-score">{lines.some(validRoll) ? lines.reduce((n, line) => n + (validRoll(line) ? line.level : 0), 0) + ' 阶' : '待补齐'}</small>}
                 <button
                   type="button"
                   className="mini-btn"
@@ -109,10 +112,7 @@ export default function EquipmentFields({ character, value, displays, onPatch: s
                 >
                   {t('图像识别')}
                 </button>
-                <button type="button" className="mini-btn" disabled={!meta} onClick={() => {
-                  const next = Array.from({length:4},(_,i) => Array.isArray(equipments[i]) ? [...equipments[i]] : [null,null,null])
-                  next[slot] = [null,null,null]; setEquipmentNotice(''); setEquipment(slot, null, { equipments: next })
-                }}>清空本件</button>
+                <button type="button" className="mini-btn" disabled={!meta} onClick={() => setClearSlot(slot)}>清空本件</button>
               </span>
             </div>
             <div className="equip-meta">
@@ -145,13 +145,8 @@ export default function EquipmentFields({ character, value, displays, onPatch: s
             {[0, 1, 2].map((lineIndex) => {
               const lineValue = lines[lineIndex]
               const tiers = lineValue?.functionType ? AFFIX_TIER_VALUES[lineValue.functionType] : null
-              // 数值只可能落在档位上：level 有效且与档位表一致（或缺值）时才回显选中，非法旧值显示为空
-              const selectedLevel = lineValue && tiers && Number.isFinite(lineValue.level)
-                && lineValue.level >= 1 && lineValue.level <= tiers.length
-                && (lineValue.value === null || lineValue.value === undefined
-                  || Math.abs(lineValue.value - tiers[lineValue.level - 1]) < 1e-9)
-                ? lineValue.level
-                : ''
+              // 名称、档位和数值一致时才回显档位，缺失值保留为空供补录。
+              const selectedLevel = validRoll(lineValue) ? lineValue.level : ''
               return (
                 <div className="affix-row" data-rank={lineValue?.level>=15?"max":lineValue?.level>=11?"high":""} key={lineIndex}>
                   <select
@@ -223,6 +218,14 @@ export default function EquipmentFields({ character, value, displays, onPatch: s
         )
       })}
     </div>
+    {clearSlot !== null && <ConfirmDialog title={'清空' + SLOT_LABELS[clearSlot] + '装备？'}
+      message={'将清除' + SLOT_LABELS[clearSlot] + '的阶级、强化等级、企业加成和所有词条，其他部位不受影响。'}
+      danger confirmText="确认清空" onClose={() => setClearSlot(null)} onConfirm={() => {
+        const next = Array.from({ length: 4 }, (_, i) => i === clearSlot ? [null, null, null] : equipments[i] ?? [null, null, null])
+        setEquipmentNotice('')
+        setEquipment(clearSlot, null, { equipments: next })
+        setClearSlot(null)
+      }} />}
     <EquipmentOcrDialog
       character={character}
       open={ocrAllowed && ocrSlot !== null}

@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import vm from 'node:vm'
+import {solve} from '../vendor/zbx/074d22e/src/affix_solver.js'
+import {solveCharacter} from '../vendor/zbx/074d22e/src/affix_4gear_solver.js'
+import {convertZbxSource} from '../../../desktop-scripts/zbx-module.mjs'
 import crypto from 'node:crypto'
 import {harness,snapshot,fixture} from './harness.mjs'
 import {simulationExpectation} from '../src/simulator/expectation.js'
@@ -16,9 +18,10 @@ test('original constants/functions and vendor source SHA stay unchanged',()=>{
   assert.equal(local.a.startWash.toString(),ref.a.startWash.toString().replace('  playWashSound()\n',''))
   const m=JSON.parse(fs.readFileSync(new URL('vendor/zbx/simulator-source.json',base)))
   for(const f of m.files)assert.equal(crypto.createHash('sha256').update(fs.readFileSync(new URL('vendor/zbx/'+f.name,base))).digest('hex'),f.sha256)
-  const raw=fs.readFileSync(new URL('vendor/zbx/affix_4gear_solver.upstream.cjs',base),'utf8')
+  const name='src/affix_4gear_solver.js'
+  const raw=fs.readFileSync(new URL('vendor/zbx/074d22e/'+name,base),'utf8')
   const generated=fs.readFileSync(new URL('src/simulator/affix_4gear_solver.mjs',base),'utf8')
-  assert.equal(generated.split('\n').slice(2).join('\n'),raw.replace(/    if \(typeof require === 'function'\) \{\r?\n      return require\('\.\/affix_solver.js'\)\.solve;\r?\n    \}\r?\n/,'').replace(/module\.exports = \{\s*solveCharacter,\s*\};\s*$/,'export { solveCharacter };\n'))
+  assert.equal(generated.replace(/\r\n/g,'\n'),convertZbxSource(raw,name))
 })
 
 test('custom equipment validation adds first-row guard and still allows wholly empty equipment',()=>{
@@ -116,22 +119,47 @@ test('random start, continue, restart, reset and stale/error/timeout expectation
   a.exitGame();assert.equal(h.timers.size,0)
 })
 
-test('single and four-gear expectation wrappers exactly match original CJS default path',()=>{
-  const one={exports:{}};vm.runInNewContext(fs.readFileSync(new URL('vendor/zbx/affix_solver.upstream.cjs',base),'utf8'),{module:one,require:Object.assign(()=>{throw Error('unexpected require')},{main:null}),console})
-  const four={exports:{}};vm.runInNewContext(fs.readFileSync(new URL('vendor/zbx/affix_4gear_solver.upstream.cjs',base),'utf8'),{module:four,console})
+test('both server inputs use the pinned current CJS solver with dynamic four-gear paths',()=>{
   const opts={epsilon:1e-9,maxIterations:10000,digits:6,p:.1}
   for(const ruleVersion of ['cn','global'])for(const [current,target] of [['0gj1,0wd0,0wd0','gj1'],['0fy1,0wd0,0wd0','gj1'],['1gj1,0uy1,0wd0','gj1,uy2'],['0fy1,0wd0,0wd0','gjuy1']]){
-    const expected=one.exports.solve(current,target,{...opts,ruleVersion}),actual=simulationExpectation({type:'single',current,target,options:{ruleVersion}})
+    const expected=solve(current,target,{...opts,ruleVersion:'global'}),actual=simulationExpectation({type:'single',current,target,options:{ruleVersion}})
     assert.equal(actual.cost,expected.cost);assert.equal(actual.action,expected.action);assert.deepEqual(plain(actual.expected),plain(expected.expected))
   }
   for(const ruleVersion of ['cn','global']){
     const current=Array(4).fill('0gj1,0wd0,0wd0').join('/'),target='gj5'
-    const expected=four.exports.solveCharacter(current,target,{...opts,ruleVersion,maxGlobalStates:500000,maxTransitionsPerAction:500000,usePrecise:true,solve:one.exports.solve})
-    if(ruleVersion==='global'){assert.throws(()=>simulationExpectation({type:'character',current,target,options:{ruleVersion}}),/档位平均/);continue}
+    const expected=solveCharacter(current,target,{...opts,ruleVersion:'global',usePrecise:true,solve})
     const actual=simulationExpectation({type:'character',current,target,options:{ruleVersion}})
-    assert.equal(actual.approx,true);assert.equal(actual.cost,expected.cost);assert.equal(actual.action,expected.action);assert.deepEqual(plain(actual.expected),plain(expected.expected))
+    assert.equal(actual.approx,false);assert.equal(actual.graph.mode,"adaptive");assert.equal(actual.cost,expected.cost);assert.equal(actual.action,expected.action);assert.deepEqual(plain(actual.expected),plain(expected.expected))
   }
   assert.throws(()=>simulationExpectation({type:'bad'}),/未知/)
   assert.throws(()=>simulationExpectation({type:'single',current:'bad',target:'gj1'}))
+})
+
+
+
+test('自定义四件装备支持六个独立目标，初始期望及进度均包含最后一项',async()=>{
+  const h=harness(),a=h.a
+  h.props.ruleVersion='global'
+  a.mode.value='character'
+  a.customTargets.value=['gj','uy','bj','fy','dr','xs'].map(effect=>({effects:[effect],tier:1}))
+  const [one,two]=a.customCharGears.value
+  one.slots=['gj','uy','bj'].map(effect=>({effect,tier:1}))
+  two.slots=['fy','dr','xs'].map(effect=>({effect,tier:1}))
+  a.customTargets.value[5].tier=2
+  assert.equal(a.validateCustom(),null)
+  a.startCustomSimulation()
+  const request=h.messages.at(-1)
+  assert.equal(request.target,'gj1,uy1,bj1,fy1,dr1,xs2')
+  const estimate=simulationExpectation(request)
+  assert.equal(estimate.coverage.length,6)
+  assert.ok(estimate.expected.stoneOnly>0)
+  h.workers.at(-1).finish(estimate)
+  await tick()
+  assert.equal(a.won.value,false)
+  a.gears.value[1].slots[2].tier=2
+  a.checkWin()
+  assert.equal(a.won.value,true)
+  a.customTargets.value.push({effects:['mz'],tier:1})
+  assert.match(a.validateCustom(),/最多 6 个/)
 })
 

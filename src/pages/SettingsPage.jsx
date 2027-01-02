@@ -37,7 +37,7 @@ export default function SettingsPage() {
     <div className="page-head"><h1>设置</h1><Link className="btn" to="/my">返回更多</Link></div>
     <div className="settings-cols">
     <section><h2>外观与偏好</h2>
-      <label className="panel settings-sounds"><div><h2>界面缩放</h2><p className="config-note">Ctrl + 滚轮调整，Ctrl + 0 恢复 100%</p></div>
+      <label className="panel settings-sounds"><div><h2>界面缩放</h2><p className="config-note">大窗口自动放大。Ctrl + 滚轮微调，Ctrl + 0 恢复当前窗口的默认大小。</p></div>
         <select className="inp" value={zoom} onChange={e=>setZoom(+e.target.value)}>{zoomOptions.map(n=><option key={n} value={n}>{n}%</option>)}</select>
       </label>
       <h2>声音</h2>

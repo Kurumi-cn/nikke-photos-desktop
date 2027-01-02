@@ -1,8 +1,9 @@
+import { normalizeToolIds } from '../lib/nikkeTools.js'
 import { useEffect, useRef, useState } from 'react'
 
 const groups = [
   ['养成规划', ['core-dust', 'synchro-planner', 'combat-power', 'sr-collection']],
-  ['装备洗练', ['live-reroll', 'equipment-simulator', 'equipment-reroll', 'key-strategy']],
+  ['装备洗练', ['live-reroll', 'equipment-simulator', 'equipment-reroll']],
   ['战斗模拟', ['damage-simulator', 'arena-calculator']],
   ['其他工具', ['resource-income', 'story-reader', 'official-cdk']],
 ]
@@ -15,7 +16,6 @@ const icons = {
   'live-reroll': 'M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M2 12h6l2-4 4 8 2-4h6',
   'equipment-simulator': 'M20 10a8 8 0 0 0-14-3L3 10m0-5v5h5M4 14a8 8 0 0 0 14 3l3-3m0 5v-5h-5',
   'equipment-reroll': 'M5 2h14v20H5ZM8 6h8v3H8ZM9 13h1m4 0h1m-6 4h1m4 0h1',
-  'key-strategy': 'M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2ZM16 7h1',
   'damage-simulator': 'M3 20h18M5 16v-3m6 3V9m6 7v-6M4 9l6-5 4 2 5-4',
   'arena-calculator': 'M14 2 4 14h7l-1 8 10-12h-7Z',
   'resource-income': 'M4 4h16v17H4ZM8 2v4m8-4v4M4 9h16M8 13h8m-8 4h5',
@@ -43,8 +43,10 @@ export default function ToolLauncher({ tools, selected, select, pinnedIds, setPi
   const trigger = useRef(null)
   const [drag, setDrag] = useState(null)
   const recentKey='nikke-tools-recent'
-  const [recent,setRecent]=useState(()=>(localStorage.getItem(recentKey)||'').split(',').filter(id=>tools.has(id)))
+  const [recent,setRecent]=useState(()=>normalizeToolIds((localStorage.getItem(recentKey)||'').split(','),tools))
   const [showRecent,setShowRecent]=useState(()=>localStorage.getItem('show-recent-tools')!=='off')
+  const visibleRecent = recent.filter(id => !pinnedIds.includes(id))
+  const [directoryOpen, setDirectoryOpen] = useState(() => !pinnedIds.length && !(showRecent && recent.length))
   const current = tools.get(selected)
   const pinned = pinnedIds.includes(selected)
 
@@ -92,7 +94,7 @@ export default function ToolLauncher({ tools, selected, select, pinnedIds, setPi
         onClick={() => setPinnedIds(pinned ? pinnedIds.filter(id => id !== selected) : [...pinnedIds, selected])}>
         <Icon id="star" filled={pinned}/><span>{pinned ? '已固定' : '固定主页'}</span>
       </button>}
-    <div className="tool-shade" hidden={!open} onClick={() => setOpen(false)}>
+    <div className="tool-shade" hidden={!open} onClick={event => { if (event.target === event.currentTarget) { setOpen(false); trigger.current.focus() } }}>
       <nav id="tool-directory" className="tools-switcher" aria-label="全部工具" role={open ? 'dialog' : undefined}>
         <header>
           <h1>全部工具</h1>
@@ -127,18 +129,21 @@ export default function ToolLauncher({ tools, selected, select, pinnedIds, setPi
             }} />)}
         </div>
       </section> : <section className="pin-hint">打开工具后，点击右上角星标即可固定到这里。</section>}
-      {showRecent && recent.length>0 && <section>
+      {showRecent && visibleRecent.length > 0 && <section>
         <header><h1>最近使用</h1><button className="btn btn-sm" onClick={()=>{setRecent([]);localStorage.removeItem(recentKey)}}>清空记录</button></header>
-        <div className="tool-shortcuts">{recent.map(id=><Tile key={id} data-category={groups.findIndex(([,ids])=>ids.includes(id))} tool={tools.get(id)} onClick={()=>go(id)}/>)}</div>
+        <div className="tool-shortcuts">{visibleRecent.map(id=><Tile key={id} data-category={groups.findIndex(([,ids])=>ids.includes(id))} tool={tools.get(id)} onClick={()=>go(id)}/>)}</div>
       </section>}
-      {groups.map(([name,ids],index)=><section key={name}>
-        <header><h1>{name}</h1></header>
-        <div className="tool-shortcuts">{ids.map(id=><div className="pin-card" key={id}>
-          <Tile tool={tools.get(id)} data-category={index} onClick={()=>go(id)}/>
-          <button aria-label={(pinnedIds.includes(id)?'取消固定':'固定')+tools.get(id).name} aria-pressed={pinnedIds.includes(id)}
-            onClick={()=>setPinnedIds(pinnedIds.includes(id)?pinnedIds.filter(x=>x!==id):[...pinnedIds,id])}><Icon id="star" filled={pinnedIds.includes(id)}/></button>
-        </div>)}</div>
-      </section>)}
+      <details className="tool-catalog" open={directoryOpen} onToggle={event => setDirectoryOpen(event.currentTarget.open)}>
+        <summary>全部工具（{tools.size}）</summary>
+        {groups.map(([name,ids],index)=><section key={name}>
+          <header><h1>{name}</h1></header>
+          <div className="tool-shortcuts">{ids.map(id=><div className="pin-card" key={id}>
+            <Tile tool={tools.get(id)} data-category={index} onClick={()=>go(id)}/>
+            <button aria-label={(pinnedIds.includes(id)?'取消固定':'固定')+tools.get(id).name} aria-pressed={pinnedIds.includes(id)}
+              onClick={()=>setPinnedIds(pinnedIds.includes(id)?pinnedIds.filter(x=>x!==id):[...pinnedIds,id])}><Icon id="star" filled={pinnedIds.includes(id)}/></button>
+          </div>)}</div>
+        </section>)}
+      </details>
     </div>}
   </>
 }

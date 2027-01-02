@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(read,label){for(let i=0;i<200;i++){const v=await read();if(v)return v;await delay(75)}throw Error('Simulator timeout: '+label)}
 module.exports=async function checkSimulator(window,cacheRoot){
-  if (!window.webContents.isOffscreen()) {window.show();window.focus()}
+  if (!window.webContents.isOffscreen() && process.env.NIKKE_QA_HIDDEN!=='1') {window.show();window.focus()}
   const web=window.webContents;
   const parent=web.mainFrame,calculator=web.mainFrame.frames.find(f=>f.url.includes('/equipment-reroll/index.html'));
   const hostBefore=await web.executeJavaScript('JSON.stringify({...localStorage})');
@@ -75,8 +75,9 @@ module.exports=async function checkSimulator(window,cacheRoot){
   fs.writeFileSync(path.join(cacheRoot,'reroll-simulator-comparison.png'),(await web.capturePage(undefined,{stayHidden:true,stayAwake:true})).toPNG());
   await button('重新开始');await stats(0,0);assert.match(await text(),/攻击力\s*4\.77%/);
   await button('结束本局');
-  // A rule switch remounts and resets only this simulation. Four-equipment custom initialization is preserved.
-  await exec("const r=document.querySelector('#simulator-rule');r.value='global';r.dispatchEvent(new Event('change',{bubbles:true}))");
+  // Both scopes use the same current rules without remounting the tool.
+  assert.equal(await frame.executeJavaScript("!!document.querySelector('#simulator-rule')"),false)
+  assert.match(await text(),/国服与国际服 · 新规则/)
   await radio('character');await radio('custom');assert.equal(await frame.executeJavaScript("document.querySelectorAll('.custom-panel .gear-card').length"),4);
   // Reset to a visible single-gear reference screen for visual review.
   await radio('single');await radio('random');await exec("Math.random=(()=>{const q=[.31,0,.9,.9,0,0,.9,0];return()=>q.length?q.shift():.99})()");await button('开始随机模拟');await delay(400);
@@ -94,7 +95,7 @@ module.exports=async function checkSimulator(window,cacheRoot){
   await require('./check-tool-storage.cjs')(web, hostBefore, 'equipment-simulator', 'equipment-reroll')
   assert.equal(await calculator.executeJavaScript('JSON.stringify({...localStorage})'),calcBefore);
   assert.equal(await frame.executeJavaScript("typeof window.nikkeDesktop"),'undefined');
-  return {appearance,randomCompleted:true,customInputs:true,locksAndCosts:true,keepRepeat:true,separateResourceCounters:true,restartAndReset:true,fourGearCustom:true,ruleSwitch:true,tabStateRetained:true,hostAndCalculatorStorageUnchanged:true,noAccountBridge:true,darkTheme:true};
+  return {appearance,randomCompleted:true,customInputs:true,locksAndCosts:true,keepRepeat:true,separateResourceCounters:true,restartAndReset:true,fourGearCustom:true,unifiedRule:true,tabStateRetained:true,hostAndCalculatorStorageUnchanged:true,noAccountBridge:true,darkTheme:true};
 }
 
 

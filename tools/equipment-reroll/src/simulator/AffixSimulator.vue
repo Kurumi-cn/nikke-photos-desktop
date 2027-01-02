@@ -15,7 +15,7 @@
       <el-button v-if="started" text @click="exitGame">结束本局</el-button>
       <el-button v-if="started" plain @click="showExpectation = !showExpectation">{{ showExpectation ? '收起期望' : '查看期望' }}</el-button>
       <el-tag size="small" :type="isGlobalRule ? 'warning' : 'info'" effect="plain">
-        {{ isGlobalRule ? '国际服版规则' : '国服版规则' }}
+        同栏防完全重复
       </el-tag>
     </div>
 
@@ -153,8 +153,8 @@
 
         </section>
         <section class="setup-targets" aria-labelledby="setup-target-title">
-        <h2 id="setup-target-title" class="panel-title">达成目标 <small>{{ mode === 'single' ? '最多3组' : '最多5组，四件合计' }}</small></h2>
-        <p class="panel-note">每组任选一个效果达到阶数即达标；不同组需同时满足。</p>
+        <h2 id="setup-target-title" class="panel-title">达成目标 <small>{{ mode === 'single' ? '最多3组' : '最多6组，四件合计' }}</small></h2>
+        <p class="panel-note">{{ mode === 'single' ? '每组任选一个效果达到阶数即达标。' : '每组按四件装备上所选效果的阶数之和计算。' }}不同组需同时满足。</p>
         <div class="slot-list">
           <div class="slot-row" v-for="(t, i) in customTargets" :key="i">
             <span class="slot-label">目标{{ i + 1 }}</span>
@@ -173,7 +173,7 @@
           </div>
         </div>
         <div class="add-row">
-          <el-button plain :disabled="customTargets.length >= (mode === 'single' ? 3 : 5)" @click="addCustomTarget">+ 添加目标词条</el-button>
+          <el-button plain :disabled="customTargets.length >= maxCustomTargets" @click="addCustomTarget">+ 添加目标词条</el-button>
         </div>
         <details class="target-help"><summary>目标设置规则</summary><p>同组可多选效果，所有组之间的效果不可重复。</p><p v-if="mode === 'character'" class="rule-note">
           角色目标需满足：单词条阶数 ≤ 60；全部词条总阶数 ≤ 180；各词条阶数 ÷15 向上取整后相加 ≤ 12。
@@ -241,9 +241,11 @@
 
     <!-- 期望 / 通关结果 -->
     <div v-if="started && (showExpectation || won)" class="panel result-panel">
+      <CurrentPlan v-if="!won && expectation" :type="mode" :current="buildCurrent()" :opening="expectation"
+        :initial="initialBoard" :target="targets.map(t=>t.effects.join('')+t.tier).join(',')" :pending="!!pendingWash" />
       <h3 class="panel-title">{{ won ? '通关！实际消耗与初始期望对比' : '初始期望' }}</h3>
       <div v-if="expectation" class="expect-box">
-        <p v-if="expectation.approx" class="dialog-note">四装备理论值来自 zbx 原有候选分配近似（不是联合 MDP，也不保证全局最优）。仅供本模拟器对照，不替换 Workshop 四装备规划。</p>
+        <p v-if="expectation.approx" class="dialog-note">{{ mode==='character' ? '多目标采用动态分配近似，初始分配会随盘面变化。' : '大型合并目标采用分档近似。' }}</p>
         <div class="expect-row">初始期望（全石头）：<b>{{ fmtNum(allStone) }}</b> 石头</div>
         <div class="expect-row">初始期望（允许秘钥）：<b>{{ fmtNum(keyStone) }}</b> 石头 + <b>{{ fmtNum(keys) }}</b> 秘钥</div>
         <template v-if="won">
@@ -261,7 +263,7 @@
       <div v-else-if="expectError" class="expect-error">期望计算失败：{{ expectError }}</div>
       <div v-else class="expect-loading">{{ expectProgress || '期望计算中，请稍候…' }}</div>
       <p v-if="isGlobalRule" class="dialog-note expect-rule-note">
-        注：当前为国际服版规则（改造结果与该栏改造前完全相同时，会重抽一次数值且不再抽到原数值），期望按该规则计算。
+        同一栏位不会抽到完全相同的效果和数值。首次改造固定 11 阶且必须应用。
       </p>
       <div v-if="won" class="again-area">
         <el-button type="primary" @click="restartGame">再来一局</el-button>
@@ -273,11 +275,12 @@
 <script setup>
 import { ref, computed, nextTick, onUnmounted, watch } from 'vue'
 import { CHAR_TIER_RANGES } from './affix_tier_ranges.js'
-// 内联 Worker（Blob）：不依赖外部 worker / 算法文件，也不使用 import.meta
+// 使用打包的本地 Worker，保持主界面可操作。
 import AffixWorker from './expectation.worker.js?worker'
 import { requestSimulatorEquipment } from './equipment-import.js'
 import { sendToolSound } from '../../../file-drop-relay.js'
 import { effectMotionReduced } from '../../../ui-click.js'
+import CurrentPlan from './CurrentPlan.vue'
 import GameAffix from './GameAffix.vue'
 import GearPortrait from './GearPortrait.vue'
 import moduleIcon from '../../../../src/assets/resources/custom-module.png'
@@ -286,12 +289,11 @@ import keyIcon from '../../../../src/assets/resources/custom-lock.png'
 // Desktop simulator deliberately has no player-account bridge.
 
 const props = defineProps({
-  // 洗练规则版本：'cn' = 国服版（默认）；'global' = 国际服版
-  // 由父组件（AffixCalc）统一维护，三个 Tab 共用
-  ruleVersion: { type: String, default: 'cn' },
+  // 两服共用 global，保留参数供历史算法对照。
+  ruleVersion: { type: String, default: 'global' },
 })
 
-// 是否使用国际服版规则（仅影响随机模拟与期望计算的洗练判定）
+// 仅用于随机模拟。桌面端及理论值始终使用新规则。
 const isGlobalRule = computed(() => props.ruleVersion === 'global')
 
 
@@ -381,6 +383,7 @@ const keysUsed = ref(0)
 const won = ref(false)
 const showExpectation = ref(false)
 const expectation = ref(null)
+const initialBoard = ref('')
 const expectError = ref('')
 const expectLoading = ref(false)
 const expectProgress = ref('')
@@ -474,6 +477,7 @@ function confirmWash() {
 const customSingleGear = ref(blankGear())
 const customCharGears = ref(Array.from({ length: 4 }, () => blankGear()))
 const customTargets = ref([blankTarget()])
+const maxCustomTargets = computed(() => mode.value === 'single' ? 3 : 6)
 const customError = ref('')
 const importLoading = ref(false)
 const importStatus = ref('仅替换模拟初始装备，目标与规则保留，不影响角色档案。')
@@ -645,7 +649,7 @@ function generateTargets(maxCount, maxTier) {
 
 // 角色目标可行性：单词条 1..60、总阶数 ≤180、各词条阶数÷15向上取整之和 ≤12
 function isCharacterTargetFeasible(list) {
-  if (!Array.isArray(list) || list.length > 5) return false
+  if (!Array.isArray(list) || list.length > 6) return false
   const sum = list.reduce((s, t) => s + t.tier, 0)
   const slots = list.reduce((s, t) => s + Math.ceil(t.tier / 15), 0)
   return list.every(t => Number.isInteger(t.tier) && t.tier >= 1 && t.tier <= 60) && sum <= 180 && slots <= 12
@@ -724,8 +728,7 @@ function onCustomLockChange(gear, si, val) {
 }
 
 function addCustomTarget() {
-  const max = mode.value === 'single' ? 3 : 5
-  if (customTargets.value.length >= max) return
+  if (customTargets.value.length >= maxCustomTargets.value) return
   customTargets.value.push(blankTarget(mode.value === 'character' ? 44 : 13))
 }
 
@@ -765,7 +768,7 @@ function validateCustom() {
 
   const list = customTargets.value.filter(t => t.effects && t.effects.length)
   if (!list.length) return '请至少选择 1 个目标词条'
-  const maxCount = mode.value === 'single' ? 3 : 5
+  const maxCount = maxCustomTargets.value
   if (list.length > maxCount) return `目标词条最多 ${maxCount} 个`
   const seenT = new Set()
   for (const t of list) {
@@ -1080,7 +1083,7 @@ function ensureWorker() {
 
 function formatProgress(info) {
   if (info.phase === 'gear') return `正在求解装备${info.gear}/${info.total}…`
-  return JSON.stringify(info)
+  return info.phase==='allocation' ? '正在动态分配装备 '+info.gear+'…' : '正在比较四件装备的分配方案…'
 }
 
 function computeExpectation(current, targetStr) {
@@ -1100,7 +1103,7 @@ function computeExpectation(current, targetStr) {
       type: mode.value,
       current,
       target: targetStr,
-      // 跟随规则；p 默认 0.1，角色理论为改进候选分配近似（非联合精确求解）。
+      // 新规则，p 默认 0.1，四件单目标与多目标分别求解。
       options: { ruleVersion: props.ruleVersion },
     })
   })
@@ -1125,6 +1128,7 @@ async function beginGame(gearList, targetList) {
   targets.value = targetList
 
   const current = buildCurrent()
+  initialBoard.value = current
   const targetStr = targets.value.map(t => t.effects.join('') + t.tier).join(',')
   expectLoading.value = true
   const { id, promise } = computeExpectation(current, targetStr)

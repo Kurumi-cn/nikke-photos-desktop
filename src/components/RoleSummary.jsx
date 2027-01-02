@@ -2,11 +2,11 @@ import { Link } from 'react-router-dom'
 import { assetUrl, displayName, labelFor, iconFor } from '../lib/roster.js'
 import { isCnCharacter } from '../lib/cnRoster.js'
 import { resolveEquipmentDisplays } from '../lib/cardModel.js'
-import { isFullyRecorded } from '../lib/statsModel.js'
+import { hasTrainingRecord, isFullyRecorded } from '../lib/statsModel.js'
 import UiIcon from './UiIcon.jsx'
 
 export function recordState(record) {
-  return !record ? '未录入' : isFullyRecorded(record) ? '已完整' : '待补全'
+  return !hasTrainingRecord(record) ? '未录入' : isFullyRecorded(record) ? '已完整' : '待补全'
 }
 
 export function QueueLink({character}) {
@@ -25,7 +25,7 @@ export default function RoleSummary({character:c,record:r,level,favorite,toggle,
     <div className="role-banner">
       <strong>{c.nameEn}</strong>
       {url && <img src={url} alt={displayName(c)} className={art?'':'avatar-only'}/>}
-      <button className="role-star" aria-pressed={favorite} onClick={toggle} title={favorite?'取消收藏':'收藏角色'}><UiIcon name="star"/></button>
+      <button className="role-star" aria-pressed={favorite} aria-keyshortcuts="X" onClick={toggle} title={favorite?'取消收藏 (X)':'收藏角色 (X)'}><UiIcon name="star"/></button>
     </div>
     <div className="role-body">
       <div><div className="ui-row"><h2>{displayName(c)}</h2><span className="type-tag">{icon && <img src={assetUrl(icon)} alt=""/>}{labelFor('element',c.element)}</span></div>

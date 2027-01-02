@@ -1,4 +1,6 @@
 const paths={
+collapseRight:'M3 4h18v16H3zM15 4v16M8 9l3 3-3 3',
+expandRight:'M3 4h18v16H3zM15 4v16M11 9l-3 3 3 3',
 people:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M16 4q6 3 0 7 M18 15q4 1 4 6',
 edit:'M13 5H5a2 2 0 0 0-2 2v12q0 2 2 2h12q2 0 2-2v-7M9 15l1-4 9-9 3 3-9 9zM16 5l3 3',
 chart:'M4 20V9m8 11V4m8 16v-7',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',

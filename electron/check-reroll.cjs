@@ -21,7 +21,8 @@ module.exports = async function checkReroll(window, cacheRoot) {
   async function select(id,value){await frame.executeJavaScript(`(()=>{const el=document.querySelector(${JSON.stringify(id)});el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);await delay(30);}
   // Return to the single board even if a previous smoke run left a four-equipment draft.
   await select('#collection-select','single-equipment');
-  if(await frame.executeJavaScript("!!document.querySelector('#resource-strategy')"))await select('#resource-strategy','workshop-stone');
+  if(await frame.executeJavaScript("document.querySelector('#resource-strategy').checked"))await frame.executeJavaScript("document.querySelector('#resource-strategy').click()")
+  assert.equal(await frame.executeJavaScript("!!document.querySelector('#calculation-rule')"),false)
   const fixtures=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../tools/equipment-reroll/tests/fixtures/calculator-worker-baseline.json')));
   async function fill(selector,values){
     await frame.executeJavaScript(`(()=>{const values=${JSON.stringify(values)};Array.from(document.querySelectorAll(${JSON.stringify(selector+' .form-row')})).forEach((row,i)=>{
@@ -35,15 +36,20 @@ module.exports = async function checkReroll(window, cacheRoot) {
   for(const fixture of [fixtures[4],fixtures[0],fixtures[3],fixtures[7]]) {
     await fill('#initial-rows',fixture.initialInput);
     await fill('#target-rows',fixture.targetInput);
-    await select('#calculation-rule',fixture.calculationRule);
+    const action=fixture.initialInput.every(item=>item.tier===0)?'首次改造，非空词条固定 11 阶，必须应用':fixture.expected.firstActionText
     await frame.executeJavaScript("document.querySelector('#calculate').click()");
     await until(()=>frame.executeJavaScript("document.querySelector('#app').getAttribute('aria-busy')==='false' && !document.querySelector('#classic-optimal-result').textContent.includes('正在计算')"),'single solver');
     const result=await frame.executeJavaScript("({message:document.querySelector('#message').textContent,result:document.querySelector('#result').textContent,details:document.querySelector('#details').textContent,tree:document.querySelector('#classic-optimal-result').innerText})");
     assert.equal(result.message,'',fixture.name);
     assert.ok(result.details.includes(fixture.expected.value.toFixed(6)),fixture.name+': expectation');
-    assert.ok(result.details.includes(fixture.expected.firstActionText),fixture.name+': action');
+    assert.ok(result.details.includes(action),fixture.name+': action');
     assert.ok(result.tree.length>0);
-    cases.push({name:fixture.name,rule:fixture.calculationRule,expected:fixture.expected.value,action:fixture.expected.firstActionText});
+    if (fixture.initialInput.every(item=>item.tier===0)){
+      await frame.executeJavaScript("document.querySelector('#classic-optimal-result .policy-tree > summary').click()")
+      const labels=await until(()=>frame.executeJavaScript("(()=>{const list=[...document.querySelectorAll('#classic-optimal-result .policy-tree .policy-condition-table .is-target')];return list.length && list.map(e=>e.textContent)})()"),'first roll tree')
+      assert.ok(labels.every(label=>label.endsWith(' · 11档')),JSON.stringify(labels))
+    }
+    cases.push({name:fixture.name,rule:'global-current',expected:fixture.expected.value,action});
   }
   // Invalid targets must produce a readable error, then allow a normal calculation again.
   await fill('#target-rows',[]);
@@ -53,7 +59,7 @@ module.exports = async function checkReroll(window, cacheRoot) {
   await select('#collection-select','manual-four-equipment');
   await select('#calculation-mode','global');
   assert.equal(await frame.executeJavaScript("document.querySelectorAll('.character-equipment-slot').length"),4);
-  await select('#calculation-rule','cn-legacy');
+  assert.equal(await frame.executeJavaScript("document.querySelector('#calculation-mode').value"),'global')
   // Use a small actual four-board plan, not merely the panel rendering.
   await frame.executeJavaScript(`(()=>{
     while(document.querySelectorAll('.global-condition-row').length>1){
@@ -75,8 +81,10 @@ module.exports = async function checkReroll(window, cacheRoot) {
   const global=await frame.executeJavaScript("({message:document.querySelector('#message').textContent,result:document.querySelector('#result').textContent,details:document.querySelector('#details').textContent,records:localStorage.getItem('nikke-tools:workshop:results:v1'),draft:localStorage.getItem('nikke-tools:workshop:draft:v1')})");
   assert.equal(global.message,'');
   const records=JSON.parse(global.records);
-  const entry=Object.values(records.entries)[0];
-  assert.ok(Math.abs(entry.totalExpectedCost-22.7666176467407)<1e-7);
+  const entry=records.entries['manual-four-equipment::temporary']
+  assert.equal(entry.calculationRule,'global-current')
+  // Four empty boards, total ATK >= 22%: brute-force minimum tiers [2,2,2,3].
+  assert.ok(Math.abs(entry.totalExpectedCost-22.56387075582)<1e-7, String(entry.totalExpectedCost));
   assert.ok(global.result.includes('不等同于') || global.details.includes('不等同于'));
   assert.equal(entry.equipmentResults.length,4);
   assert.ok(await frame.executeJavaScript("document.querySelectorAll('.equipment-optimal-result details').length>0"),'decision tree rendered');
@@ -98,7 +106,8 @@ module.exports = async function checkReroll(window, cacheRoot) {
   const restored=await until(async()=>web.mainFrame.frames.find(f=>f.url.startsWith('nikke://reroll/equipment-reroll/')),'restored reroll');
   await until(()=>restored.executeJavaScript("document.querySelectorAll('.character-equipment-slot').length===4"),'restored draft');
   assert.equal(await restored.executeJavaScript("document.querySelector('.global-condition-row .global-min-total').value"),'22');
-  assert.equal(await restored.executeJavaScript("document.querySelector('#calculation-rule').value"),'cn-legacy');
+  assert.equal(await restored.executeJavaScript("JSON.parse(localStorage.getItem('nikke-tools:workshop:draft:v1')).rule"),'global-current')
+  assert.match(await restored.executeJavaScript("document.querySelector('#saved-results-list').textContent"),/新规则/)
   // The real editor enforces its upstream six-condition budget.
   await restored.executeJavaScript("for(let i=0;i<8;i++)document.querySelector('#add-global-condition').click()");
   assert.equal(await restored.executeJavaScript("document.querySelectorAll('.global-condition-row').length"),6);

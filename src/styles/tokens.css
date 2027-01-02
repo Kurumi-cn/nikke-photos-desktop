@@ -60,11 +60,24 @@
   --dur: 140ms;
   --dur-slow: 180ms;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-ui: 'Segoe UI', 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  --ui-body: 15px;
+  --ui-label: 14px;
+  --ui-caption: 13px;
+  --ui-name: 16px;
 
   /* 列表头像尺寸（由缩放控件切换） */
   --tile-size: 92px;
+}
+
+/* 在低像素密度下缩小界面时，给正文和小标签留出可读的字高。 */
+@media (resolution < 1dppx) {
+  :root {
+    --ui-body: 16px;
+    --ui-label: 15px;
+    --ui-caption: 14px;
+    --ui-name: 18px;
+  }
 }
 
 :root[data-reduce-motion='true'] {

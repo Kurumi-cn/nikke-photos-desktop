@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import roster from '../src/data/roster.json' with { type: 'json' }
 import {
   commitSpecialRecruit, drawRecruit, emptyRecord, mileage, QUEEN, readRecord, readSpecialSimulation,
-  recruit, recruitDay, resetSpecialRecruit, specialRecruitBanners, summarizeRecruitSSR,
+  recruit, recruitDay, recruitPortraitPath, resetSpecialRecruit, specialRecruitBanners, summarizeRecruitSSR,
 } from '../src/lib/recruitment.js'
 
 const characters = new Map(roster.characters.map(c => [c.resourceId, c]))
@@ -47,7 +47,7 @@ test('当期每名角色的精确抽取区间与官方公示一致', () => {
   for (const [id, count] of counts) {
     const character = characters.get(id)
     assert.ok(character.nameCn && existsSync(new URL('../public/' + character.avatar, import.meta.url)), id)
-    assert.ok(existsSync(new URL('../public/recruitment/result/portraits/' + id + '.webp', import.meta.url)), character.nameCn)
+    assert.ok(existsSync(new URL('../public/' + recruitPortraitPath(id), import.meta.url)), character.nameCn)
     assert.notEqual(character.corporation, 'ABNORMAL')
     assert.equal(character.chinaExclusive, false)
     assert.equal(count, id === QUEEN ? 126 : { SSR: 3, SR: 602, R: 742 }[character.original_rare], character.nameCn)
@@ -148,6 +148,52 @@ function memoryStorage() {
   const values = new Map()
   return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }
 }
+
+test('桃乐丝：女神单独记录，1% UP、4% SSR，跨池兑换不计出金', () => {
+  const { dorothy, sky } = specialRecruitBanners
+  assert.equal(dorothy.featuredId, '474')
+  assert.equal(characters.get(dorothy.featuredId).nameCn, dorothy.name)
+  assert.deepEqual(dorothy.pools.map(group => group.percent), [1, 0.5, 2.5, 43, 53])
+  for (const file of ['dorothy-goddess.mp4', 'dorothy-goddess-poster.webp']) {
+    assert.ok(existsSync(new URL('../public/recruitment/' + file, import.meta.url)), file)
+  }
+  const ids = dorothy.pools.flatMap(group => group.members)
+  assert.equal(new Set(ids).size, ids.length)
+  for (const id of ids) {
+    assert.ok(characters.has(id))
+    const image = readFileSync(new URL('../public/' + recruitPortraitPath(id), import.meta.url))
+    // 卡面标志要从人物轮廓后透出，不能使用不透明的影片截图。
+    const type = image.toString('ascii', 12, 16)
+    const hasAlpha = type === 'VP8X' ? image[20] & 0x10 : type === 'VP8L' && image[24] & 0x10
+    assert.ok(hasAlpha, characters.get(id).nameCn + ' 结算立绘缺少透明通道')
+  }
+  assert.equal(drawRecruit(() => .01 - Number.EPSILON, dorothy.pools), '474')
+  assert.notEqual(drawRecruit(() => .01, dorothy.pools), '474')
+  assert.equal(characters.get(drawRecruit(() => .04 - Number.EPSILON, dorothy.pools)).original_rare, 'SSR')
+  assert.equal(characters.get(drawRecruit(() => .04, dorothy.pools)).original_rare, 'SR')
+  const storage = memoryStorage()
+  assert.throws(() => commitSpecialRecruit(storage, dorothy, 'free', day), /免费/)
+  for (let i = 0; i < 19; i++) commitSpecialRecruit(storage, sky, 'ten', day, { random: () => .9 })
+  const ten = commitSpecialRecruit(storage, dorothy, 'ten', day, { random: () => 0, currency: 'vouchers' })
+  assert.equal(ten.tickets, 200)
+  assert.equal(ten.rewards[0], 'new')
+  assert.equal(ten.rewards[1], 'body')
+  assert.equal(ten.record.featured, 10)
+  assert.equal(ten.record.vouchersSpent, 10)
+  commitSpecialRecruit(storage, dorothy, 'exchange', day)
+  const { record } = readSpecialSimulation(storage, dorothy)
+  assert.equal(record.copies['474'], 11)
+  assert.equal(record.redeemed, 1)
+  assert.deepEqual(summarizeRecruitSSR(record, dorothy).rows, [{ id: '474', count: 10 }])
+  assert.equal(readSpecialSimulation(storage, sky).tickets, 0)
+  assert.equal(readSpecialSimulation(storage, sky).record.pulls, 190)
+  for (const group of dorothy.pools.slice(1)) {
+    for (const id of group.members) {
+      const sample = { ...emptyRecord(), pulls: 1, ssr: Number(characters.get(id).original_rare === 'SSR'), copies: { [id]: 1 } }
+      assert.deepEqual(readRecord({ getItem: () => JSON.stringify(sample) }, dorothy), sample)
+    }
+  }
+})
 
 test('三期共用黄金券，跨池兑换与付费/免费招募分别计数，恢复旧档时只计一次', () => {
   const storage = memoryStorage()

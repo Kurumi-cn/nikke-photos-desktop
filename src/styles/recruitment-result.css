@@ -13,6 +13,23 @@
   width: 70cqh; height: 51cqh; right: -13cqh; bottom: -12cqh; opacity: .15;
   background-image: url('/recruitment/result/background-text.webp');
 }
+.is-flipping::before { animation: recruit-result-mark calc(38 * var(--result-frame)) ease-out both; }
+.is-flipping::after { animation: recruit-result-mark calc(50 * var(--result-frame)) ease-out both; }
+.is-flipping .recruit-mileage-earned { animation: recruit-ticket-in calc(105 * var(--result-frame)) ease-out both; }
+.is-flipping .recruit-result-actions {
+  animation: recruit-actions-in calc(22 * var(--result-frame)) calc(82 * var(--result-frame)) ease-out both;
+}
+.is-flipping .recruit-summary-skip span {
+  animation: recruit-skip-out calc(10 * var(--result-frame)) calc(72 * var(--result-frame)) ease-in both;
+}
+@keyframes recruit-result-mark { from { opacity: 0; translate: 12cqh; } }
+@keyframes recruit-ticket-in {
+  0%,46% { opacity: 0; translate: 100%; }
+  80% { opacity: 1; translate: -5%; }
+  to { translate: 0; }
+}
+@keyframes recruit-actions-in { from { opacity: 0; translate: 0 8cqh; } }
+@keyframes recruit-skip-out { to { opacity: 0; } }
 .recruit-result-title { position: absolute; left: 2.4cqh; top: 2.1cqh; width: min(16cqh,23cqw); }
 .recruit-result-title img { display: block; width: 100%; }
 .recruit-result-title img + img { margin-top: 5%; }
@@ -46,7 +63,7 @@
 :root:not([data-recruit-effect="false"]) .recruit-card.grade-SSR::before { animation: recruit-gold-light 2.1s ease-in-out infinite alternate; }
 @keyframes recruit-gold-light { from { opacity: .69; } to { opacity: .98; } }
 .recruit-card-face {
-  position: absolute; inset: 0; overflow: hidden; border: max(1px,.26cqh) solid #fff;
+  position: absolute; inset: 0; overflow: hidden;
   background: #f0f2f4; box-shadow: 0 0 .7cqh #32394036;
 }
 .recruit-card-face::after {
@@ -56,6 +73,13 @@
 }
 .recruit-card-mark { position: absolute; top: 0; right: -1%; width: 82%; }
 .recruit-portrait { position: absolute; width: 111%; height: 80%; left: -5.5%; top: 15%; object-fit: fill; }
+/* 桃乐丝用方形透明立绘。按头饰轮廓避开左上方的翼光，保留卡底标志。 */
+.recruit-portrait[src$="/c474.webp"] {
+  width: 760%; max-width: none; height: auto; left: -330%; top: -2%;
+  clip-path: polygon(41.75% 15.53%,43.75% 13.67%,46.44% 11.47%,47.8% 10.01%,
+    50.24% 6.49%,49.07% 10.11%,50.15% 9.81%,51.71% 10.3%,53.56% 10.74%,
+    53.52% 6.79%,54.35% 10.35%,58% 9%,58% 40%,41.75% 40%);
+}
 .recruit-grade { position: absolute; z-index: 1; bottom: 5%; left: 2%; height: 17%; width: auto; }
 .recruit-card-new { position: absolute; right: -4%; top: -6%; width: 49%; }
 .recruit-card-reward {
@@ -69,17 +93,38 @@
 }
 .recruit-result-logo {
   position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; padding: 9%; box-sizing: border-box;
-  background: #262930; object-fit: contain; animation: recruit-slot-logo var(--slot-duration) var(--slot-start) linear both;
+  background: #262930; object-fit: contain;
+  /* 保持原来的 35%～65% 淡出区间，让结束事件对应卡面完全显现的时刻。 */
+  animation: recruit-slot-logo calc(var(--slot-duration) * .3) calc(var(--slot-start) + var(--slot-duration) * .35) linear both;
 }
 .recruit-card-name {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 .is-animated .recruit-card { animation: recruit-slot-in var(--slot-duration) var(--slot-start) ease-out both; }
+.recruit-card-grid[data-quick="true"] .recruit-card { animation-name: recruit-slot-drop; }
+@keyframes recruit-slot-drop {
+  from { opacity: 0; transform: translateY(-12%); }
+  60% { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
+}
+.is-animated .recruit-card.grade-SSR::after {
+  content: ''; position: absolute; inset: -48% -8%; pointer-events: none;
+  background: linear-gradient(90deg,transparent,#ffe077 22%,white 44% 56%,#ffe077 78%,transparent);
+  mask-image: linear-gradient(transparent,black 20% 80%,transparent);
+  animation: recruit-slot-flash var(--slot-duration) var(--slot-start) ease-out both;
+}
+.recruit-card-grid[data-quick="true"] .recruit-card.grade-SSR::after {
+  mask-image: linear-gradient(transparent,#000 24%,#0003 37% 66%,#000 82%,transparent);
+  animation-duration: .35s;
+}
+.is-animated :is(.recruit-card-reward,.recruit-card-new) { animation: recruit-prize var(--slot-duration) var(--slot-start) both; }
+@keyframes recruit-prize { 0%,68% { opacity: 0; transform: scale(.6); } 90% { opacity: 1; transform: scale(1.12); } to { transform: scale(1); } }
+@keyframes recruit-slot-flash { 0%,32% { opacity: 0; transform: scaleX(.2); } 58% { opacity: 1; transform: scaleX(1.4); } to { opacity: 0; transform: scaleX(.7); } }
 @keyframes recruit-slot-in {
   from { transform: perspective(50cqh) rotateY(-86deg); opacity: 0; }
   35% { opacity: 1; } to { transform: perspective(50cqh) rotateY(0); opacity: 1; }
 }
-@keyframes recruit-slot-logo { 0%,35% { opacity: 1; } 65%,100% { opacity: 0; } }
+@keyframes recruit-slot-logo { from { opacity: 1; } to { opacity: 0; } }
 .recruit-result-actions {
   position: absolute; left: 50%; bottom: 5%; transform: translateX(-50%); display: flex; gap: 2.6cqh;
 }

@@ -1,30 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ordinaryWishlistGroups } from '../lib/ordinaryRecruitment.js'
 import { BUILTIN_CHARACTERS, TAXONOMY, applyFilters, assetUrl, countActiveFilters } from '../lib/roster.js'
 import CharacterSearchBox from './CharacterSearchBox.jsx'
+import ScrollingName from './ScrollingName.jsx'
 import '../styles/ordinary-wishlist.css'
 
 const characters = new Map(BUILTIN_CHARACTERS.map(character => [character.resourceId, character]))
 const filterGroups = TAXONOMY.filters.filter(group => group.key === 'use_burst_skill' || group.key === 'element')
-
-function ScrollingName({ name, className }) {
-  const viewport = useRef(null)
-  const text = useRef(null)
-  const [overflow, setOverflow] = useState(0)
-
-  useLayoutEffect(() => {
-    const measure = () => setOverflow(Math.max(0, text.current.offsetWidth - viewport.current.clientWidth))
-    const observer = new ResizeObserver(measure)
-    observer.observe(viewport.current)
-    observer.observe(text.current)
-    return () => observer.disconnect()
-  }, [])
-
-  return <span ref={viewport} className={'ow-name ' + className} data-overflow={overflow > 0}
-    style={overflow > 0 ? { '--ow-name-shift': -overflow + 'px', '--ow-name-duration': Math.max(4, overflow / 12) + 's' } : undefined}>
-    <span ref={text} className="ow-name-text">{name}</span>
-  </span>
-}
 
 export default function OrdinaryWishlist({ wishlist, onSave, onClose }) {
   const dialog = useRef(null)
@@ -86,7 +68,7 @@ export default function OrdinaryWishlist({ wishlist, onSave, onClose }) {
                 const character = characters.get(ids[index])
                 return character
                   ? <span key={character.resourceId} title={character.nameCn}><img src={assetUrl(character.avatar)} alt="" />
-                      <ScrollingName name={character.nameCn} className="ow-slot-name" /></span>
+                      <ScrollingName name={character.nameCn} className="ow-name ow-slot-name" /></span>
                   : <span key={'empty-' + index} className="ow-empty">＋</span>
               })}
             </span>
@@ -117,7 +99,7 @@ export default function OrdinaryWishlist({ wishlist, onSave, onClose }) {
             return <button key={id} type="button" title={character.nameCn} aria-pressed={checked}
               disabled={!checked && selected.length === 5} onClick={() => toggleCharacter(id)}>
               <img src={assetUrl(character.avatar)} alt="" loading="lazy" />
-              <ScrollingName name={character.nameCn} className="ow-card-name" />
+              <ScrollingName name={character.nameCn} className="ow-name ow-card-name" />
             </button>
           })}
           {candidates.length === 0 && <p>没有找到匹配的角色</p>}

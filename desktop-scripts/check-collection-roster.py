@@ -22,6 +22,10 @@ assert rabbit in [c['nameCode'] for c in base_ade['searchAlternatives']]
 mihara, chain = load_collection_roster(project, ['3006', '5138'])
 assert chain['nameCn'] == '米哈拉：羁绊锁链'
 assert chain['nameCode'] in [c['nameCode'] for c in mihara['searchAlternatives']]
+dec30 = datetime.fromisoformat('2026-12-30T12:00:00+08:00')
+sora, heavy, snow = load_collection_roster(project, ['5144', '5161', '5012'], dec30)
+assert (sora['nameCn'], heavy['nameCn']) == ('索拉', '白雪公主：重型武装')
+assert {'5102', heavy['nameCode']} <= {c['nameCode'] for c in snow['searchAlternatives']}
 assert [c['nameCode'] for c in load_collection_roster(project, codes, last_release)] == codes
 for code, date in definition['unlockAt'].items():
     at = datetime.fromisoformat(date)

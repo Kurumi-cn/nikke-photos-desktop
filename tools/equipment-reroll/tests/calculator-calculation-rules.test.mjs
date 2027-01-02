@@ -55,13 +55,15 @@ test("keeping a low-tier current result can reject a worse candidate", () => {
 });
 
 
-test("missing or invalid rules default to legacy while new rules remain selectable", () => {
-  for (const value of [undefined, null, "", "invalid", CALCULATION_RULES.CN_LEGACY]) {
-    assert.equal(normalizeCalculationRule(value), CALCULATION_RULES.CN_LEGACY);
-    assert.equal(usesDuplicateSafeRerolls(value), false);
-    assert.equal(canKeepRerollCandidate(value), false);
-    assert.equal(calculationRuleLabel(value), "旧规则");
+test("missing or invalid defaults use current rules, historical legacy records stay labeled", () => {
+  for (const value of [undefined, null, "", "invalid", CALCULATION_RULES.GLOBAL_CURRENT]) {
+    assert.equal(normalizeCalculationRule(value), CALCULATION_RULES.GLOBAL_CURRENT);
+    assert.equal(usesDuplicateSafeRerolls(value), true);
+    assert.equal(canKeepRerollCandidate(value), true);
+    assert.equal(calculationRuleLabel(value), "新规则");
   }
-  assert.equal(normalizeCalculationRule(CALCULATION_RULES.GLOBAL_CURRENT), CALCULATION_RULES.GLOBAL_CURRENT);
-  assert.equal(calculationRuleLabel(CALCULATION_RULES.GLOBAL_CURRENT), "新规则");
+  assert.equal(normalizeCalculationRule(CALCULATION_RULES.CN_LEGACY), CALCULATION_RULES.CN_LEGACY);
+  assert.equal(usesDuplicateSafeRerolls(CALCULATION_RULES.CN_LEGACY), false);
+  assert.equal(canKeepRerollCandidate(CALCULATION_RULES.CN_LEGACY), false);
+  assert.equal(calculationRuleLabel(CALCULATION_RULES.CN_LEGACY), "旧规则");
 });

@@ -28,17 +28,17 @@
 }
 
 .drop-layer-box b {
-  font-size: 15px;
+  font-size: var(--ui-name);
   color: var(--text);
 }
 
 .drop-layer-box span {
-  font-size: 12.5px;
+  font-size: var(--ui-label);
   line-height: 1.7;
   color: var(--text-2);
 }
 
-/* 识别失败的提示条：观感同 .sync-toast，但可以点掉——报错文案得让用户看清楚了再消失 */
+/* 导入反馈可手动提前关闭。 */
 .drop-toast {
   position: fixed;
   left: 50%;
@@ -52,7 +52,8 @@
   transform: translateX(-50%);
   background: var(--toast-bg);
   color: var(--toast-text);
-  font-size: 12.5px;
+  font-size: var(--ui-label);
+  overflow-wrap: anywhere;
   line-height: 1.6;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);

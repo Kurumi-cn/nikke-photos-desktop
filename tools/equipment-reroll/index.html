@@ -86,6 +86,7 @@
           <select id="calculation-mode" aria-label="计算模式" hidden>
               <option value="global">全局</option>
               <option value="equipment">独立</option>
+              <option value="dynamic">总阶数 · 动态分配</option>
           </select>
         </div>
       </div>
@@ -95,7 +96,7 @@
           <div class="section-heading">
             <div>
               <h3>当前装备</h3>
-              <p>填写三个槽位现在的词条、档位和锁定状态。</p>
+              <p>填写现有词条、档位和锁定状态。三栏全空表示首次改造。</p>
             </div>
           </div>
           <div class="rows" id="initial-rows"></div>
@@ -105,7 +106,7 @@
           <div class="section-heading">
             <div>
               <h3>目标词条池</h3>
-              <p>可设置 1～5 个候选，最多标记 3 个必选。</p>
+              <p id="target-pool-note">可设置 1～5 个候选，最多标记 3 个必选。</p>
             </div>
           </div>
           <div class="rows" id="target-rows"></div>
@@ -138,13 +139,9 @@
       <div class="panel-header">
         <div class="panel-header-copy">
           <h2 id="calc-title">洗练分析</h2>
-          <p>按实际游戏选择规则。新规则下保留低档词条可能略微提高高档出现概率，但操作策略也更复杂。</p>
+          <p>国服与国际服共用新规则 · 同栏不会重复相同效果与档位。</p>
         </div>
         <div class="calculation-actions">
-          <select class="calculation-rule-select" id="calculation-rule" aria-label="计算模式">
-            <option value="cn-legacy" selected>旧规则</option>
-            <option value="global-current">新规则</option>
-          </select>
           <button class="button button-primary" id="calculate" type="button">开始计算</button>
           <button class="button button-secondary" id="reset" type="button">重置</button>
         </div>
@@ -178,7 +175,7 @@
         <div class="result-tab-panel" id="all-results-panel" role="tabpanel" aria-labelledby="all-results-tab" hidden>
           <div class="saved-results-toolbar">
             <div class="saved-results-summary">
-              <strong>妮姬测试汇总</strong>
+              <strong>四件装备计算记录</strong>
               <span id="saved-results-count">尚无已保存结果</span>
             </div>
             <div class="saved-results-actions">
@@ -192,13 +189,13 @@
             </div>
           </div>
           <div class="saved-results-list" id="saved-results-list">
-            <p class="saved-results-empty">每名妮姬成功运行后，这里会保留其最后一次目标条件和最优结果。</p>
+            <p class="saved-results-empty">在四件全局或独立模式计算成功后，保留最近一次结果。旧规则记录单独保留。</p>
           </div>
         </div>
       </div>
     </section>
   </main>
-<footer class="desktop-notice"><p>完全本地计算。请按实际游戏规则选择旧 / 新规则。四装备使用有限候选及邻域搜索，结果不保证全空间全局最优。</p><details><summary>计算边界</summary><p>单装备上限 24,000 个状态、20,000 轮迭代；四装备最多 6 个全局条件、每件 3 个词条，使用有限候选及邻域搜索。超过上限或未收敛会明确报错。</p></details></footer>
+<footer class="desktop-notice"><p>洗练在本机计算。两服使用相同规则。实际消耗会因随机结果而变化。</p><details><summary>计算边界</summary><p>普通单件规划上限为 24,000 个状态、20,000 轮迭代。四件全局规划比较有限候选，动态规划支持 1～6 个总阶数目标，多目标为近似估算。首洗为三栏全空的装备，已有装备请填写实际词条。</p></details></footer>
     </section>
 <script type="module" src="./src/desktop.js"></script>
   </body>

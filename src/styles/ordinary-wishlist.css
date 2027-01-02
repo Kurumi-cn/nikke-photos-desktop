@@ -89,14 +89,7 @@
   font-size: 14px;
   line-height: 1.35;
 }
-.ow-name-text { display: block; width: max-content; margin-inline: auto; white-space: nowrap; }
-.ow-name[data-overflow="true"] .ow-name-text {
-  animation: ow-scroll-name var(--ow-name-duration) ease-in-out infinite;
-}
-@keyframes ow-scroll-name {
-  0%, 12%, 93%, 100% { transform: translateX(0); }
-  45%, 60% { transform: translateX(var(--ow-name-shift)); }
-}
+.ow-name .scrolling-name-text { margin-inline: auto; text-align: center; }
 .ow-slots .ow-empty { justify-content: center; min-height: 56px; color: #d0d6dd; background: #565e67; }
 .ow-choices {
   display: flex;
@@ -204,5 +197,3 @@
   .ow-footer { gap: 6px; padding: 8px 10px; }
   .ow-footer button { padding: 6px 12px; }
 }
-:root[data-recruit-effect="false"] .ow-name[data-overflow="true"] .ow-name-text { animation: none; }
-:root[data-recruit-effect="false"] .ow-name-text { width: auto; white-space: normal; overflow-wrap: anywhere; text-align: center; }

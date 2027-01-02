@@ -8,9 +8,14 @@ export const NIKKE_TOOLS = Object.freeze([
   { id:'damage-simulator', name:'编队伤害模拟', status:'ready', kind:'damage' },
   { id: 'arena-calculator', name: '竞技场充能计算器', status: 'ready', kind: 'web', bridge: 'arenaCalculator', site: 'https://nikke.top', pageTitle: '竞技场充能计算器', homeLabel: '返回计算器首页' },
   { id: 'equipment-reroll', name: '洗词条计算器', status: 'ready', entry: 'tools/equipment-reroll/index.html', origin: 'reroll' },
-  { id:'key-strategy', name:'洗词条计算器（允许自订秘钥）', label:'洗词条计算器', subtitle:'（允许自订秘钥）', status:'ready', entry:'tools/equipment-reroll/keys/index.html', origin:'reroll' },
   { id:'live-reroll', name:'实时洗练助手', status:'ready', kind:'live-reroll' },
   { id:'equipment-simulator', name:'装备洗练模拟器', status:'ready', entry:'tools/equipment-reroll/simulator/index.html', origin:'reroll' },
   { id:'resource-income', name:'订制模组记录', status:'ready', kind:'native' },
   { id:'sr-collection', name:'收藏品强化规划器', status:'ready', entry:'tools/sr-collection/index.html', origin:'collection' },
 ])
+
+export function normalizeToolIds(ids, tools) {
+  if (!Array.isArray(ids)) return []
+  const mapped = ids.map(id => id === 'key-strategy' ? 'equipment-reroll' : id)
+  return [...new Set(mapped.filter(id => tools.has(id)))]
+}

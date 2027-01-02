@@ -1,0 +1,24 @@
+.scrolling-name { display: block; min-width: 0; overflow: hidden; }
+.scrolling-name-text { display: block; width: max-content; white-space: nowrap; }
+.scrolling-name-track { display: block; }
+.scrolling-name[data-overflow="true"] .scrolling-name-track {
+  position: relative;
+  width: max-content;
+  padding-right: 24px;
+  animation: scroll-name var(--name-duration) linear infinite;
+}
+.scrolling-name-copy { position: absolute; top: 0; left: 100%; white-space: nowrap; }
+.scrolling-name-copy::after { content: attr(data-name); }
+@keyframes scroll-name {
+  to { transform: translateX(-100%); }
+}
+
+/* 愿望清单跟随招募演出开关，普通列表跟随界面动效开关。 */
+:root[data-reduce-motion="true"] .scrolling-name:not(.ow-name) .scrolling-name-track,
+:root[data-recruit-effect="false"] .ow-name .scrolling-name-track {
+  animation: none;
+  width: auto;
+  padding: 0;
+  & .scrolling-name-copy { display: none; }
+  & .scrolling-name-text { width: auto; white-space: normal; overflow-wrap: anywhere; }
+}
